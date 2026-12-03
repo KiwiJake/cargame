@@ -46,7 +46,9 @@ func query_for(bounds: PackedFloat64Array) -> String:
 	var places := "|".join(PackedStringArray(Parser.ShopRules.AMENITY.keys()))
 	var tourism := "|".join(PackedStringArray(Parser.ShopRules.TOURISM.keys()))
 	return "\n".join(PackedStringArray([
-		"[out:json][timeout:90][maxsize:67108864][bbox:%s];" % bbox,
+		# The server is asked to give up shortly before the game does.
+		"[out:json][timeout:%d][maxsize:67108864][bbox:%s];" % [
+			mini(90, int(settings.get("timeout", 120)) - 10), bbox],
 		"(",
 		"  way[\"highway\"~\"^(%s)$\"];" % roads,
 		"  way[\"waterway\"~\"^(%s)$\"];" % waterways,
@@ -138,7 +140,7 @@ func _request(area: PackedFloat64Array) -> void:
 
 	_area = area
 	_http = HTTPRequest.new()
-	_http.timeout = 120.0
+	_http.timeout = float(settings.get("timeout", 120))
 	# Not on a separate thread: if the server stops answering, Godot waits for
 	# that thread when the time runs out, and the whole game freezes.
 	_http.use_threads = false
@@ -180,7 +182,7 @@ func _on_request_completed(result: int, code: int, _headers: PackedStringArray,
 		elif result in [HTTPRequest.RESULT_CANT_CONNECT, HTTPRequest.RESULT_CANT_RESOLVE,
 				HTTPRequest.RESULT_CONNECTION_ERROR, HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR]:
 			why = "Could not reach the map server (check your internet)."
-		load_failed.emit("%s Trying a smaller request, and another server if there is one." % why)
+		load_failed.emit(why)
 		return
 	if code != 200:
 		load_failed.emit(http_problem(code))

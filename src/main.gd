@@ -211,8 +211,8 @@ func _process(delta: float) -> void:
 		var facing: Vector3 = _facing()
 		var forward := Vector2(facing.x, facing.z).normalized()
 		_map_missing = _auto != null and (
-			AutoDownloader.needs(_store, _streamer.cell_at(here))
-			or AutoDownloader.needs(_store, _streamer.cell_at(here + forward * 500.0)))
+			AutoDownloader.lacks_map(_store, _streamer.cell_at(here))
+			or AutoDownloader.lacks_map(_store, _streamer.cell_at(here + forward * 500.0)))
 		_notice = _streamer.notice(here, forward, _auto != null and _auto.is_active())
 	if _on_foot and _walker != null and _near_car():
 		_notify("Press F to get in the car", 0.3)

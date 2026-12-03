@@ -80,7 +80,10 @@ func _sign_cells() -> ConfigFile:
 
 ## False for cells saved before shop signs were added: they are downloaded once more.
 func has_shops(cell: Vector2i) -> bool:
-	return _shop_cells().has_section_key("cells", "%d_%d" % [cell.x, cell.y])
+	# Traffic signals were added to downloads after shop names, so a square with signals has
+	# shops too. This covers squares saved while the shop mark was not being written.
+	return _shop_cells().has_section_key("cells", "%d_%d" % [cell.x, cell.y]) \
+		or has_signals(cell)
 
 
 func _shop_cells() -> ConfigFile:
@@ -283,6 +286,8 @@ func save_area(root: Dictionary, bounds: PackedFloat64Array, frame) -> Dictionar
 				_detail_list().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
 			if full and with_signs:
 				_sign_cells().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
+			if full and with_shops:
+				_shop_cells().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
 			if full and with_signals:
 				_signal_cells().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
 	if detailed and _detail_list().save(dir + "/" + DETAIL_FILE) != OK:

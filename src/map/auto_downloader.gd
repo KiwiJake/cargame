@@ -28,6 +28,11 @@ const FIRST_WAIT := 15
 ## (the old name of the main server, so no help when that is down).
 const FALLBACK_ENDPOINTS := ["https://ovp.dresel.systems/api-oc/interpreter"]
 const LONGEST_WAIT := 600
+## Seconds before turning to a server that has not been tried since the problem started.
+const SWITCH_WAIT := 3
+## Seconds to wait for an automatic request. Squares are small, so a server this slow is
+## busy: it is better to ask another one.
+const TIMEOUT := 60
 
 ## False in tests: then nothing is requested and no settings are written.
 var allowed := true
@@ -63,7 +68,7 @@ func setup(config: Dictionary, budget, world_frame, cell_store) -> void:
 	provider = Overpass.new()
 	provider.region = config.get("region", {})
 	provider.settings = {"endpoint": options.get("endpoint", ""),
-		"limits": options.get("limits", {}), "budget_id": "osm_auto"}
+		"limits": options.get("limits", {}), "budget_id": "osm_auto", "timeout": TIMEOUT}
 	_endpoints = [str(options.get("endpoint", ""))]
 	for extra in options.get("fallback_endpoints", FALLBACK_ENDPOINTS):
 		if str(extra).begins_with("https://") and not _endpoints.has(str(extra)):
@@ -89,9 +94,16 @@ func is_active() -> bool:
 func status() -> String:
 	if not is_active():
 		return ""
-	if problem != "":
-		return "Map download paused: %s It will try again by itself." % problem
-	return "Downloading the map around you..."
+	# One slow server is not worth mentioning while another is still to be tried.
+	if problem == "" or _failures < _endpoints.size():
+		return "Downloading the map around you..."
+	var why := "The free map server is busy."
+	if problem.contains("internet"):
+		why = "Could not reach the map server (check your internet)."
+	var seconds := ceili(maxi(0, _retry_at - Time.get_ticks_msec()) / 1000.0)
+	if seconds <= 0:
+		return "%s Trying again..." % why
+	return "%s Trying again in %d s." % [why, seconds]
 
 
 ## True if a square lacks roads, detail, the points that street signs come from or the
@@ -100,6 +112,12 @@ static func needs(cell_store, cell: Vector2i) -> bool:
 	return cell_store.coverage(cell) != "full" or not cell_store.has_detail(cell) \
 		or not cell_store.has_signs(cell) or not cell_store.has_shops(cell) \
 		or not cell_store.has_signals(cell)
+
+
+## True if roads or buildings are missing, which the driver can see. Squares lacking only
+## signs, shop names or signals are still fetched, but quietly.
+static func lacks_map(cell_store, cell: Vector2i) -> bool:
+	return cell_store.coverage(cell) != "full" or not cell_store.has_detail(cell)
 
 
 ## The next squares to ask for: the most useful missing one, with its missing
@@ -225,6 +243,8 @@ func _on_failed(message: String) -> void:
 	# Every server gets a turn before the wait is doubled.
 	var rounds := (_failures - 1) / maxi(1, _endpoints.size())
 	var wait := mini(FIRST_WAIT * (1 << mini(rounds, 6)), LONGEST_WAIT)
+	if _failures < _endpoints.size():
+		wait = SWITCH_WAIT
 	_retry_at = Time.get_ticks_msec() + wait * 1000
 	problem = message
 	push_warning("Automatic map download: %s" % message)

@@ -125,6 +125,10 @@ void fragment() {
 		if (UV.y < 0.4) {
 			color = mix(color, vec3(0.50, 0.49, 0.47), 0.55) * 0.85;
 		}
+		// The shadow under the eaves of a low building.
+		if (UV2.y > 1.5 && UV2.y <= 5.0 && UV2.y - UV.y < 0.4) {
+			color *= mix(0.62, 1.0, clamp((UV2.y - UV.y) / 0.4, 0.0, 1.0));
+		}
 		// Cornice at the top of a tall wall: a pale band with a shadow under it.
 		float below_top = UV2.y - UV.y;
 		if (UV2.y > 5.0 && below_top > 0.0) {
@@ -134,6 +138,54 @@ void fragment() {
 				color *= 0.80;
 			}
 		}
+	} else if (is_wall && UV.y < -0.001) {
+		// Below floor level, where the ground falls away: a concrete block foundation.
+		float below = -UV.y;
+		float fade = 1.0 - smoothstep(0.1, 0.35, fwidth(UV.y) * 5.0);
+		float soften = 1.0 - smoothstep(0.15, 0.6, fwidth(UV.x));
+		vec3 stone = mix(vec3(0.44, 0.43, 0.41), color, 0.18);
+		// Blocks 400 by 200 mm, laid half over each other.
+		float row = fract(below / 0.2);
+		float across = fract(UV.x / 0.4 + 0.5 * mod(floor(below / 0.2), 2.0));
+		float mortar = smoothstep(0.0, 0.07, row) * (1.0 - smoothstep(0.93, 1.0, row))
+			* smoothstep(0.0, 0.035, across) * (1.0 - smoothstep(0.965, 1.0, across));
+		stone *= mix(1.0, mix(0.74, 1.0, mortar), fade);
+		stone *= 0.84 + 0.32 * value_noise(UV * vec2(0.7, 0.9));
+		// A post every three metres breaks up a long wall.
+		float post = fract(UV.x / 3.0);
+		if (post < 0.09) {
+			stone *= mix(1.0, 1.12, soften);
+		} else if (post < 0.13) {
+			stone *= mix(1.0, 0.70, soften);
+		}
+		// Slotted vents under the floor.
+		if (post > 0.46 && post < 0.66 && below > 0.28 && below < 0.50) {
+			float slot = step(0.5, fract(UV.x / 0.07));
+			stone = mix(stone, vec3(0.07) + 0.10 * slot, fade);
+		}
+		// Where the drop is deep, some bays have a small basement window.
+		float lucky = hash21(vec2(floor(UV.x / 3.0), 7.0));
+		if (COLOR.a > 0.5 && UV.x > 0.0 && UV.x < UV2.x && lucky > 0.45
+				&& post > 0.30 && post < 0.82 && below > 0.85 && below < 1.65) {
+			if (post > 0.325 && post < 0.795 && below > 0.91 && below < 1.59
+					&& abs(post - 0.56) > 0.012) {
+				stone = mix(stone, vec3(0.13, 0.18, 0.24), fade);
+				glass = fade;
+				if (lucky > 0.85) {
+					emit = vec3(1.0, 0.82, 0.52) * 0.35 * night * fade;
+				}
+			} else {
+				stone = mix(stone, vec3(0.80), fade);
+			}
+		}
+		// A ledge where the house sits on the foundation, with its shadow.
+		if (below < 0.10) {
+			stone = min(color * 1.10 + 0.04, vec3(1.0));
+			glass = 0.0;
+		} else if (below < 0.24) {
+			stone *= 0.68;
+		}
+		color = stone;
 	} else if (n.y > 0.2 && n.y < 0.95 && COLOR.a < 0.5) {
 		// Pitched roof: corrugated iron ribs or tile courses.
 		float ribs = fract((local_position.x * 0.8 + local_position.z * 0.6) / 0.18);
