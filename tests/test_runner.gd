@@ -1,0 +1,1423 @@
+extends Node
+## Phase 1 to 5 self-test (takes about a minute). Open tests/test_runner.tscn and press F6.
+## Uses a tiny made-up map (never shown in the game). Makes no network requests.
+
+const ProviderBase = preload("res://src/map/map_provider.gd")
+## A made-up map file for testing the import.
+const FIXTURE := "res://tests/data/tiny_fixture.pbf"
+
+const SCRIPTS := [
+	"res://src/geo/nztm_projection.gd", "res://src/geo/world_frame.gd",
+	"res://src/signs/sign_rules.gd", "res://src/signs/sign_planner.gd",
+	"res://src/signs/sign_library.gd",
+	"res://src/signals/signal_planner.gd",
+	"res://src/map/map_data.gd", "res://src/map/osm_json_parser.gd",
+	"res://src/map/request_budget.gd", "res://src/map/secret_store.gd",
+	"res://src/map/map_provider.gd", "res://src/map/osm_overpass_provider.gd",
+	"res://src/map/provider_registry.gd", "res://src/map/config_loader.gd",
+	"res://src/view/map_renderer.gd", "res://src/view/map_camera.gd",
+	"res://src/view/hud.gd", "res://src/view/street_camera.gd",
+	"res://src/roads/road_rules.gd", "res://src/roads/road_graph.gd",
+	"res://src/roads/road_mesh_builder.gd", "res://src/roads/road_world.gd",
+	"res://src/vehicle/vehicle_spec.gd", "res://src/vehicle/gearbox.gd",
+	"res://src/vehicle/tyre_model.gd", "res://src/vehicle/car.gd",
+	"res://src/vehicle/car_visuals.gd", "res://src/vehicle/car_camera.gd",
+	"res://src/view/speedometer.gd", "res://src/view/drive_hud.gd",
+	"res://src/view/pause_menu.gd",
+	"res://src/streaming/cell_grid.gd", "res://src/streaming/cell_store.gd",
+	"res://src/streaming/street_index.gd", "res://src/streaming/chunk_builder.gd",
+	"res://src/streaming/road_chunk.gd", "res://src/streaming/world_streamer.gd",
+	"res://src/import/pbf_reader.gd", "res://src/import/pbf_importer.gd",
+	"res://src/environment/atmosphere.gd", "res://src/buildings/building_builder.gd",
+	"res://src/terrain/elevation_tiles.gd", "res://src/terrain/elevation_sampler.gd",
+	"res://src/terrain/height_grid.gd", "res://src/terrain/far_builder.gd",
+	"res://src/terrain/elevation_downloader.gd",
+	"res://src/vegetation/tree_planter.gd", "res://src/vegetation/tree_meshes.gd",
+	"res://src/structures/structure_builder.gd", "res://src/map/auto_downloader.gd",
+	"res://src/imagery/photo_tiles.gd", "res://src/imagery/aerial_photos.gd",
+	"res://src/main.gd",
+]
+const TEMP := "user://selftest"
+const TEMP_REGION := "selftest_tmp"
+const CELLS := TEMP + "/cells"
+const ORIGIN_LAT := -43.5309
+const ORIGIN_LON := 172.6365
+
+## Synthetic test input, not real map data.
+const SAMPLE := """{"osm3s":{"timestamp_osm_base":"test"},"elements":[
+{"type":"way","id":1,"nodes":[10,11],"tags":{"highway":"residential","name":"Test Road"},
+ "geometry":[{"lat":-43.5309,"lon":172.6365},{"lat":-43.5309,"lon":172.6375}]},
+{"type":"way","id":2,"nodes":[11,12],"tags":{"highway":"footway"},
+ "geometry":[{"lat":-43.5309,"lon":172.6365},{"lat":-43.5319,"lon":172.6365}]},
+{"type":"way","id":3,"nodes":[13,14],"tags":{"waterway":"river","name":"Test River"},
+ "geometry":[{"lat":-43.5320,"lon":172.6360},{"lat":-43.5321,"lon":172.6370}]}
+]}"""
+
+## Stands in for the map server, so the tests send nothing.
+class FakeProvider extends ProviderBase:
+	var wait := 20
+	var busy := false
+	var requests := 0
+
+	func is_busy() -> bool:
+		return busy
+
+	func seconds_until_allowed() -> int:
+		return wait
+
+	func download_area(_bounds: PackedFloat64Array) -> void:
+		requests += 1
+		busy = true
+
+
+var _passed := 0
+var _failures: Array[String] = []
+var _lines: Array[String] = []
+var _loaded_data = null
+
+
+func _ready() -> void:
+	var waiting := Label.new()
+	waiting.text = "Running tests, about a minute. Please wait..."
+	add_child(waiting)
+	var all_load := true
+	for path in SCRIPTS:
+		var resource = load(path)
+		var ok: bool = resource != null and resource.can_instantiate()
+		_check(ok, "script compiles: %s" % path)
+		all_load = all_load and ok
+	if all_load:
+		_clean_up()  # Remove anything left by an interrupted run.
+		DirAccess.make_dir_recursive_absolute(TEMP)
+		# A test that crashes returns false, so it cannot be silently skipped.
+		for test in [_test_projection, _test_world_frame, _test_parser, _test_budget,
+				_test_secrets, _test_config_and_provider, _test_renderer, _test_main_scene,
+				_test_road_rules, _test_road_graph, _test_road_mesh, _test_vehicle_logic,
+				_test_cell_grid, _test_cell_store, _test_chunks,
+				_test_import, _test_buildings, _test_terrain, _test_detail, _test_structures,
+				_test_auto_download, _test_aerial_photos, _test_signs, _test_shops]:
+			var finished = test.call()
+			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
+		# These need the physics engine to run, so they wait between steps.
+		var physics_finished = await _test_road_collision()
+		_check(typeof(physics_finished) == TYPE_BOOL and physics_finished,
+			"_test_road_collision ran to completion")
+		var driving_finished = await _test_driving()
+		_check(typeof(driving_finished) == TYPE_BOOL and driving_finished,
+			"_test_driving ran to completion")
+		var game_finished = await _test_game()
+		_check(typeof(game_finished) == TYPE_BOOL and game_finished,
+			"_test_game ran to completion")
+		_clean_up()
+	waiting.queue_free()
+	_report()
+
+
+func _test_projection() -> bool:
+	var projection = load("res://src/geo/nztm_projection.gd").new()
+	# Reference values from an independent Redfearn-series calculation.
+	var cases := [
+		[-43.5309, 172.6365, 1570628.0673, 5180162.7441],
+		[-43.545, 172.617, 1569059.6159, 5178589.7436],
+		[-43.517, 172.657, 1572278.1680, 5181713.4929],
+		[-36.8485, 174.7633, 1757209.2535, 5920482.8089],
+	]
+	for c in cases:
+		var en: PackedFloat64Array = projection.forward(c[0], c[1])
+		_check(absf(en[0] - c[2]) < 0.01 and absf(en[1] - c[3]) < 0.01,
+			"NZTM forward %s, %s -> %.4f, %.4f" % [c[0], c[1], en[0], en[1]])
+		var geo: PackedFloat64Array = projection.inverse(en[0], en[1])
+		_check(absf(geo[0] - c[0]) < 0.0000001 and absf(geo[1] - c[1]) < 0.0000001,
+			"NZTM inverse returns to %s, %s" % [c[0], c[1]])
+	return true
+
+
+func _test_world_frame() -> bool:
+	var frame = load("res://src/geo/world_frame.gd").new(-43.5309, 172.6365)
+	_check(frame.to_world(-43.5309, 172.6365).length() < 0.001, "origin maps to (0,0,0)")
+	var north: Vector3 = frame.to_world(-43.5209, 172.6365)
+	_check(north.distance_to(Vector3(-4.852, 0, -1110.587)) < 0.02, "north is -Z: %s" % north)
+	var east: Vector3 = frame.to_world(-43.5309, 172.6465)
+	_check(east.distance_to(Vector3(808.032, 0, -3.482)) < 0.02, "east is +X: %s" % east)
+	var back: PackedFloat64Array = frame.to_geo(east)
+	_check(absf(back[0] + 43.5309) < 0.000001 and absf(back[1] - 172.6465) < 0.000001,
+		"world position converts back to latitude/longitude")
+	return true
+
+
+func _test_parser() -> bool:
+	var parser = load("res://src/map/osm_json_parser.gd")
+	var result: Dictionary = parser.parse(SAMPLE)
+	_check(result["data"] != null, "sample parses: %s" % result["error"])
+	var data = result["data"]
+	_check(data.roads.size() == 1 and data.water.size() == 1, "footway excluded, river kept")
+	_check(data.roads[0]["name"] == "Test Road" and data.roads[0]["node_ids"][1] == 11,
+		"road name and node ids kept")
+	_check(parser.parse("not json")["data"] == null, "invalid JSON rejected")
+	_check(parser.parse("{\"elements\":[]}")["data"] == null, "empty data rejected")
+	var timed_out := "{\"remark\":\"runtime error: timed out\",\"elements\":[]}"
+	_check(parser.parse(timed_out)["error"].contains("timed out"), "server error reported")
+	return true
+
+
+func _test_budget() -> bool:
+	var budget_script = load("res://src/map/request_budget.gd")
+	var usage := TEMP + "/usage.json"
+	var approvals := TEMP + "/approvals.cfg"
+	DirAccess.remove_absolute(usage)
+	DirAccess.remove_absolute(approvals)
+	var budget = budget_script.new(usage, approvals)
+	var limits := {"max_requests_per_day": 2, "max_megabytes_per_day": 1,
+		"min_seconds_between_requests": 0}
+	_check(budget.refusal_reason("free", limits, false) == "", "free request allowed")
+	_check(budget.refusal_reason("paid", limits, true) != "", "paid provider blocked")
+	budget.record_request("free")
+	budget.record_request("free")
+	_check(budget.refusal_reason("free", limits, false).contains("request limit"),
+		"daily request limit enforced")
+	_check(budget_script.new(usage, approvals).refusal_reason("free", limits, false) != "",
+		"limit survives restart")
+	budget.record_bytes("big", 2 * 1048576)
+	_check(budget.refusal_reason("big", limits, false).contains("download limit"),
+		"daily size limit enforced")
+	budget.record_request("slow")
+	var spaced := limits.duplicate()
+	spaced["min_seconds_between_requests"] = 60
+	_check(budget.refusal_reason("slow", spaced, false).contains("wait"), "request spacing enforced")
+	var seconds: int = budget.seconds_until_allowed("slow", spaced)
+	_check(seconds > 50 and seconds <= 60, "waiting time is known: %d s" % seconds)
+	_check(budget.seconds_until_allowed("slow", limits) == 0, "no wait without spacing")
+	var provider_script = load("res://src/map/osm_overpass_provider.gd")
+	_check(provider_script.http_problem(504).contains("busy"), "a busy server is explained")
+	var cfg := ConfigFile.new()
+	cfg.set_value("paid", "approved", true)
+	cfg.save(approvals)
+	_check(budget.refusal_reason("paid", limits, true) == "", "explicit approval is honoured")
+	_check(budget.refusal_reason("paid", {}, true) != "", "approval without limits is blocked")
+	_write(usage, "damaged")
+	_check(budget.refusal_reason("free", limits, false) != "", "damaged usage file blocks requests")
+	return true
+
+
+func _test_secrets() -> bool:
+	var store = load("res://src/map/secret_store.gd")
+	var path := TEMP + "/secrets.cfg"
+	var cfg := ConfigFile.new()
+	cfg.set_value("keys", "NZD_SELFTEST_KEY", "dummy")
+	cfg.save(path)
+	_check(store.get_secret("NZD_SELFTEST_KEY", path) == "dummy", "key read from user file")
+	_check(store.get_secret("NZD_SELFTEST_MISSING", path) == "", "missing key is empty")
+	return true
+
+
+func _test_config_and_provider() -> bool:
+	var loaded: Dictionary = load("res://src/map/config_loader.gd").load_config()
+	_check(loaded["error"] == "", "map_config.json is valid: %s" % loaded["error"])
+	var registry = load("res://src/map/provider_registry.gd")
+	var budget = load("res://src/map/request_budget.gd").new(
+		TEMP + "/provider_usage.json", TEMP + "/approvals.cfg")
+	_check(registry.create({"provider": "nope"}, budget) == null, "unknown provider rejected")
+	var config: Dictionary = loaded["config"].duplicate(true)
+	config["region"]["id"] = TEMP_REGION
+	var provider = registry.create(config, budget)
+	add_child(provider)
+	_check(not provider.is_paid(), "OpenStreetMap provider is free")
+	_check(provider.manual_query().contains("-43.545000,172.617000,-43.517000,172.657000"),
+		"query uses configured bounds")
+	_check(provider._save_cache("old") and provider._save_cache(SAMPLE),
+		"cache can be written and replaced")
+	provider.map_loaded.connect(func(data, _source) -> void: _loaded_data = data)
+	provider.load_local()
+	_check(_loaded_data != null and _loaded_data.roads.size() == 1, "cached data loads")
+	var saved: Dictionary = provider.read_saved_region()
+	_check(saved["error"] == "" and saved["root"]["elements"].size() == 3
+		and saved["bounds"].size() == 4, "saved region can be split into map cells")
+	var messages: Array[String] = []
+	provider.load_failed.connect(func(message) -> void: messages.append(message))
+	provider.settings = {"endpoint": "http://example.invalid"}
+	provider.download()
+	_check(messages.size() == 1 and messages[0].contains("https"), "insecure endpoint refused")
+	provider.queue_free()
+	return true
+
+
+func _test_renderer() -> bool:
+	var frame = load("res://src/geo/world_frame.gd").new(-43.5309, 172.6365)
+	var data = load("res://src/map/osm_json_parser.gd").parse(SAMPLE)["data"]
+	var renderer = load("res://src/view/map_renderer.gd").new()
+	add_child(renderer)
+	renderer.show_map(data, frame)
+	var mesh_node: MeshInstance3D = renderer.get_child(0)
+	_check(mesh_node.mesh != null and mesh_node.mesh.get_surface_count() == 1, "map mesh built")
+	_check(absf(renderer.road_length_km - 0.0808) < 0.001,
+		"road length is %.4f km" % renderer.road_length_km)
+	_check(renderer.road_name_near(Vector2(40, 0)) == "Test Road", "road found under cursor")
+	_check(renderer.road_name_near(Vector2(40, 500)) == "", "no road far away")
+	renderer.queue_free()
+	return true
+
+
+func _test_main_scene() -> bool:
+	var scene = load("res://scenes/main.tscn")
+	_check(scene != null and scene.can_instantiate(), "main scene loads")
+	return true
+
+
+## Flat test coordinates: "latitude" is world z and "longitude" is world x.
+class FlatFrame:
+	func to_world(lat: float, lon: float, height: float = 0.0) -> Vector3:
+		return Vector3(lon, height, lat)
+
+	func to_geo(world: Vector3) -> PackedFloat64Array:
+		return PackedFloat64Array([world.z, world.x])
+
+
+func _road(kind: String, ids: Array, points: Array, extra := {}) -> Dictionary:
+	var coords := PackedFloat64Array()
+	for point in points:
+		coords.append(point.y)
+		coords.append(point.x)
+	var tags := {"highway": kind}
+	tags.merge(extra)
+	return {"id": 0, "kind": kind, "name": "", "coords": coords,
+		"node_ids": PackedInt64Array(ids), "tags": tags}
+
+
+## Synthetic roads: a crossroads, a separate right-angle bend and a tunnel.
+func _test_roads() -> Array[Dictionary]:
+	var roads: Array[Dictionary] = [
+		_road("residential", [1, 2, 3], [Vector2(-30, 0), Vector2(0, 0), Vector2(30, 0)]),
+		_road("residential", [4, 2, 5], [Vector2(0, -30), Vector2(0, 0), Vector2(0, 30)]),
+		_road("residential", [6, 7, 8], [Vector2(100, 0), Vector2(120, 0), Vector2(120, 20)]),
+		_road("service", [9, 10], [Vector2(0, 80), Vector2(20, 80)],
+			{"tunnel": "yes", "layer": "-1"}),
+	]
+	return roads
+
+
+func _test_road_rules() -> bool:
+	var rules = load("res://src/roads/road_rules.gd")
+	_check(is_equal_approx(rules.width_for("residential", {}), 8.0), "default road width")
+	_check(is_equal_approx(rules.width_for("residential", {"lanes": "3"}), 9.6), "width from lanes")
+	_check(is_equal_approx(rules.width_for("service", {"width": "5.5 m"}), 5.5), "width from tag")
+	_check(is_equal_approx(rules.width_for("primary", {"oneway": "yes"}), 7.2), "one-way is narrower")
+	_check(not rules.is_surface_road({"tunnel": "yes", "layer": "-1"}), "tunnel left out")
+	_check(rules.is_surface_road({"bridge": "yes", "layer": "1"}), "bridge kept")
+	_check(rules.marking_offsets("residential", {}, 8.0) == [0.0], "two-way road has centre line")
+	_check(rules.marking_offsets("service", {}, 8.0).is_empty(), "no lines on service lanes")
+	_check(rules.edge_line_offset("primary", {}, 12.0) > 5.0, "main roads have edge lines")
+	_check(rules.edge_line_offset("residential", {}, 8.0) == 0.0, "side streets have none")
+	_check(rules.marking_offsets("primary", {"oneway": "yes", "lanes": "3"}, 9.6).size() == 2,
+		"three lanes have two dividers")
+	return true
+
+
+func _test_road_graph() -> bool:
+	var graph = load("res://src/roads/road_graph.gd").new()
+	graph.build(_test_roads(), FlatFrame.new())
+	var stats: Dictionary = graph.stats()
+	_check(stats["junctions"] == 1 and graph.degree(2) == 4, "one four-way intersection")
+	_check(stats["dead_ends"] == 6, "dead ends counted: %d" % stats["dead_ends"])
+	_check(stats["networks"] == 2, "two separate networks: %d" % stats["networks"])
+	_check(is_equal_approx(stats["largest_share"], 0.625), "largest network share")
+	_check(stats["skipped"] == 1 and stats["nodes"] == 8, "tunnel not in network")
+	return true
+
+
+func _test_road_mesh() -> bool:
+	var graph = load("res://src/roads/road_graph.gd").new()
+	graph.build(_test_roads(), FlatFrame.new())
+	var builder = load("res://src/roads/road_mesh_builder.gd").new()
+	builder.build(graph)
+	var road: Array = []
+	var marks: Array = []
+	for tile in builder.tiles.values():
+		road.append_array(tile["road"])
+		marks.append_array(tile["marks"])
+	_check(_covered(road, Vector2(0.31, 0.57)), "intersection centre has road")
+	_check(_covered(road, Vector2(4.45, 4.55)), "intersection corner is filled")
+	_check(not _covered(road, Vector2(6, 6)), "no road beyond the corner")
+	_check(_covered(road, Vector2(121.5, -1.5)), "outside of bend is filled")
+	_check(not _covered(road, Vector2(123, -3)), "no road outside the bend")
+	var all_up := true
+	for i in range(0, road.size(), 3):
+		var normal: Vector3 = (road[i + 1] - road[i]).cross(road[i + 2] - road[i])
+		all_up = all_up and normal.y < 0.0  # Clockwise from above faces up in Godot.
+	_check(all_up and road.size() > 0, "road triangles face up")
+	var nearest := INF
+	for vertex in marks:
+		if absf(vertex.x) < 50.0:
+			nearest = minf(nearest, Vector2(vertex.x, vertex.z).length())
+	_check(nearest > 6.9 and nearest < 7.2, "lane lines stop before intersection: %.2f m" % nearest)
+	return true
+
+
+func _covered(vertices: Array, point: Vector2) -> bool:
+	for i in range(0, vertices.size(), 3):
+		if Geometry2D.point_is_inside_triangle(point,
+				Vector2(vertices[i].x, vertices[i].z),
+				Vector2(vertices[i + 1].x, vertices[i + 1].z),
+				Vector2(vertices[i + 2].x, vertices[i + 2].z)):
+			return true
+	return false
+
+
+func _test_road_collision() -> bool:
+	var data = load("res://src/map/map_data.gd").new()
+	data.roads = _test_roads()
+	# A river reaching far beyond the roads; the ground must extend under it.
+	var river := _road("river", [20, 21], [Vector2(800, 0), Vector2(900, 0)])
+	data.water.append(river)
+	var world = load("res://src/roads/road_world.gd").new()
+	add_child(world)
+	world.build(data, FlatFrame.new())
+	for i in 3:
+		await get_tree().physics_frame
+
+	var hit := _ray_down(world, Vector2(0.31, 0.57), 1)
+	_check(not hit.is_empty() and absf(hit["position"].y - 0.02) < 0.005
+		and hit["collider"].get_meta("surface") == "road", "ray hits road at intersection")
+	_check(not _ray_down(world, Vector2(4.45, 4.55), 1).is_empty(), "intersection corner is solid")
+	_check(_ray_down(world, Vector2(60, 60), 1).is_empty(), "no road collision off the road")
+	var ground := _ray_down(world, Vector2(60, 60), 3)
+	_check(not ground.is_empty() and absf(ground["position"].y) < 0.005
+		and ground["collider"].get_meta("surface") == "ground", "ground is solid off the road")
+
+	_check(not _ray_down(world, Vector2(900, 40), 2).is_empty(), "ground extends under distant water")
+
+	var spot: Dictionary = world.nearest_road_spot(Vector2(110, 3))
+	_check(not spot.is_empty() and spot["position"].distance_to(Vector2(110, -2)) < 0.01
+		and spot["direction"].distance_to(Vector2(1, 0)) < 0.01,
+		"starting spot is on the left side of the road")
+
+	# The ball only collides with road, so it must be held up by the road mesh.
+	var ball := RigidBody3D.new()
+	ball.collision_mask = 1
+	ball.collision_layer = 4
+	var shape := SphereShape3D.new()
+	shape.radius = 0.5
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	ball.add_child(collision)
+	ball.position = Vector3(110.3, 1.5, 0.7)
+	add_child(ball)
+	for i in 150:
+		await get_tree().physics_frame
+	_check(absf(ball.position.y - 0.52) < 0.05, "ball rests on road at height %.3f" % ball.position.y)
+	ball.queue_free()
+	world.queue_free()
+	return true
+
+
+func _ray_down(node: Node3D, at: Vector2, mask: int) -> Dictionary:
+	var query := PhysicsRayQueryParameters3D.create(
+		Vector3(at.x, 5.0, at.y), Vector3(at.x, -5.0, at.y), mask)
+	return node.get_world_3d().direct_space_state.intersect_ray(query)
+
+
+func _test_vehicle_logic() -> bool:
+	var box = load("res://src/vehicle/gearbox.gd").new()
+	var pedals: Dictionary = box.update(true, false, 0.0, 0.1)
+	_check(pedals["throttle"] == 1.0 and not box.reverse, "W accelerates forward")
+	pedals = box.update(false, true, 10.0, 1.0)
+	_check(pedals["brake"] == 1.0 and not box.reverse, "S brakes while moving")
+	box.update(false, true, 0.0, 0.1)
+	_check(not box.reverse, "reverse waits briefly at standstill")
+	pedals = box.update(false, true, 0.0, 0.2)
+	_check(box.reverse and pedals["throttle"] == 1.0, "holding S selects reverse")
+	pedals = box.update(true, false, -5.0, 0.1)
+	_check(pedals["brake"] == 1.0 and box.reverse, "W brakes while reversing")
+	box.update(true, false, 0.0, 0.3)
+	_check(not box.reverse, "holding W returns to drive")
+
+	var tyre = load("res://src/vehicle/tyre_model.gd")
+	var force: Vector2 = tyre.rolling(3500.0, 10.0, 2.0, 0.0, 0.0, 1.0, 0.14, 350.0, 1.0 / 120.0)
+	_check(force.y < 0.0 and force.length() <= 3500.1, "tyre resists sideways sliding")
+	force = tyre.rolling(3500.0, 10.0, 2.0, 9000.0, 0.0, 1.0, 0.14, 350.0, 1.0 / 120.0)
+	_check(force.length() <= 3500.1, "tyre force never exceeds grip")
+	force = tyre.rolling(3500.0, 0.001, 0.0, 0.0, 9000.0, 1.0, 0.14, 350.0, 1.0 / 120.0)
+	_check(absf(force.x) <= 42.1, "brakes cannot push a stopped car backward")
+	return true
+
+
+func _frames(count: int) -> void:
+	for i in count:
+		await get_tree().physics_frame
+
+
+func _new_car(at: Vector2) -> RigidBody3D:
+	var car = load("res://src/vehicle/car.gd").new()
+	car.keyboard = false
+	car.place(at, Vector2(0, -1))
+	add_child(car)
+	return car
+
+
+## Drives real cars with real physics on a straight test road.
+func _test_driving() -> bool:
+	await _frames(5)
+	var data = load("res://src/map/map_data.gd").new()
+	var straight: Array[Dictionary] = [
+		_road("residential", [30, 31], [Vector2(0, 100), Vector2(0, -400)])]
+	data.roads = straight
+	var world = load("res://src/roads/road_world.gd").new()
+	add_child(world)
+	world.build(data, FlatFrame.new())
+	await _frames(3)
+
+	var car = _new_car(Vector2(-2, 0))
+	await _frames(240)
+	_check(car.wheels_on_ground == 4 and car.surface_name() == "road", "four wheels rest on road")
+	_check(absf(car.position.y - 0.572) < 0.04, "ride height %.3f" % car.position.y)
+	_check(car.speed_kmh() < 0.5 and car.global_basis.y.y > 0.99, "parked car is still and level")
+
+	car.input_forward = true
+	await _frames(480)
+	var speed: float = car.forward_speed()
+	_check(speed > 14.0 and speed < 21.0, "4 seconds of throttle gives %.1f m/s" % speed)
+	_check(car.position.z < -25.0 and absf(car.position.x + 2.0) < 0.6,
+		"drives straight ahead: x %.2f z %.1f" % [car.position.x, car.position.z])
+	_check(absf(car.speed_kmh() - speed * 3.6) < 1.5, "speedometer reads %.0f km/h" % car.speed_kmh())
+
+	car.input_forward = false
+	car.input_back = true
+	var brake_start: float = car.position.z
+	for i in 600:
+		if car.forward_speed() < 0.3:
+			break
+		await get_tree().physics_frame
+	var distance: float = brake_start - car.position.z
+	_check(car.forward_speed() < 0.35 and distance < 30.0, "brakes stop in %.1f m" % distance)
+	await _frames(360)
+	_check(car.gearbox.reverse and car.forward_speed() < -2.5,
+		"reverses at %.1f m/s" % car.forward_speed())
+	car.input_back = false
+	car.input_forward = true
+	await _frames(480)
+	_check(not car.gearbox.reverse and car.forward_speed() > 2.0, "changes back to drive")
+	car.queue_free()
+
+	car = _new_car(Vector2(-2, -50))
+	await _frames(120)
+	car.input_forward = true
+	car.input_steer = 1.0
+	await _frames(240)
+	var heading: Vector3 = -car.global_basis.z
+	_check(heading.x < -0.3 and car.position.x < -3.0, "steering left turns left: %s" % heading)
+	_check(car.global_basis.y.y > 0.95, "car stays upright when turning")
+	car.queue_free()
+
+	car = _new_car(Vector2(-2, 50))
+	await _frames(120)
+	car.input_forward = true
+	await _frames(360)
+	car.input_forward = false
+	car.input_handbrake = true
+	await _frames(960)
+	_check(car.speed_kmh() < 1.0, "handbrake stops the car: %.1f km/h" % car.speed_kmh())
+	car.queue_free()
+
+	car = _new_car(Vector2(40, 0))
+	await _frames(180)
+	_check(car.wheels_on_ground == 4 and car.surface_name() == "grass", "grass is detected")
+	car.queue_free()
+	world.queue_free()
+	await _frames(5)
+	return true
+
+
+func _frame_at_origin():
+	return load("res://src/geo/world_frame.gd").new(ORIGIN_LAT, ORIGIN_LON)
+
+
+## A made-up road in the saved-map format. Points are metres from the origin.
+func _osm_way(frame, id: int, street: String, node_ids: Array, points: Array) -> Dictionary:
+	var geometry: Array = []
+	for point in points:
+		var geo: PackedFloat64Array = frame.to_geo(Vector3(point.x, 0.0, point.y))
+		geometry.append({"lat": geo[0], "lon": geo[1]})
+	return {"type": "way", "id": id, "nodes": node_ids, "geometry": geometry,
+		"tags": {"highway": "residential", "name": street}}
+
+
+## A straight road along z = 0 with a point every 100 m.
+func _long_road(frame, from_x: int, to_x: int) -> Dictionary:
+	var ids: Array = []
+	var points: Array = []
+	for x in range(from_x, to_x + 1, 100):
+		ids.append(100000 + x)
+		points.append(Vector2(x, 0))
+	return _osm_way(frame, 900, "Long Road", ids, points)
+
+
+## Map cells from x = first to x = last, in the origin's row and its neighbours.
+func _cell_block(first: int, last: int) -> Array:
+	var cells: Array = []
+	for x in range(first, last + 1):
+		for y in range(-5182, -5179):
+			cells.append(Vector2i(x, y))
+	return cells
+
+
+func _test_cell_grid() -> bool:
+	var grid = load("res://src/streaming/cell_grid.gd")
+	var frame = _frame_at_origin()
+	var origin: PackedFloat64Array = frame.origin_grid()
+	_check(grid.cell_of(origin[0], origin[1]) == Vector2i(1570, -5181), "origin is in the expected cell")
+	_check(grid.distance_to(Vector2i(1570, -5181), origin[0], origin[1]) == 0.0,
+		"distance inside a cell is zero")
+	_check(absf(grid.distance_to(Vector2i(1572, -5181), origin[0], origin[1])
+		- (1572000.0 - origin[0])) < 0.001, "distance to a cell further east")
+	var there: PackedFloat64Array = frame.to_grid(-41.2866, 174.7756)
+	var back: PackedFloat64Array = frame.from_grid(there[0], there[1])
+	_check(absf(back[0] + 41.2866) < 0.0000001 and absf(back[1] - 174.7756) < 0.0000001,
+		"grid position converts back far from the origin")
+	var east: Vector3 = frame.to_world(-43.5309, 172.6465)
+	var east_grid: PackedFloat64Array = frame.to_grid(-43.5309, 172.6465)
+	_check(absf((east_grid[0] - origin[0]) - east.x) < 0.001
+		and absf((east_grid[1] - origin[1]) - east.z) < 0.001, "grid and world axes agree")
+	return true
+
+
+func _test_cell_store() -> bool:
+	var grid = load("res://src/streaming/cell_grid.gd")
+	var frame = _frame_at_origin()
+	var folder := TEMP + "/store_cells"
+	var store = load("res://src/streaming/cell_store.gd").new(folder)
+	var home := Vector2i(1570, -5181)
+	_check(store.is_empty() and store.coverage(home) == "none", "new map folder is empty")
+
+	var road := _osm_way(frame, 1, "A", [1, 2], [Vector2(-50, 0), Vector2(50, 0)])
+	var whole: PackedFloat64Array = grid.geo_bounds_of([home], frame)
+	var saved: Dictionary = store.save_area({"elements": [road]}, whole, frame)
+	_check(saved["error"] == "" and saved["cells"].has(home) and store.coverage(home) == "full",
+		"a download covering a cell saves it as complete")
+
+	# A small area inside the cell must not replace the complete copy.
+	var small := PackedFloat64Array([whole[0] + 0.004, whole[1] + 0.004,
+		whole[0] + 0.005, whole[1] + 0.005])
+	var before := FileAccess.get_file_as_string(store.file_of(home))
+	store.save_area({"elements": []}, small, frame)
+	_check(store.coverage(home) == "full"
+		and FileAccess.get_file_as_string(store.file_of(home)) == before,
+		"a partial download keeps the complete cell")
+
+	# Two partial downloads of another cell are combined.
+	var other := Vector2i(1573, -5181)
+	var there: PackedFloat64Array = grid.geo_bounds_of([other], frame)
+	var corner := PackedFloat64Array([there[0], there[1], there[0] + 0.006, there[1] + 0.008])
+	var first := _osm_way(frame, 11, "B", [11, 12], [Vector2(2500, 0), Vector2(2600, 0)])
+	var second := _osm_way(frame, 12, "C", [13, 14], [Vector2(2500, 50), Vector2(2600, 50)])
+	for way in [first, second]:
+		for point in way["geometry"]:
+			point["lat"] = there[0] + 0.003
+			point["lon"] = there[1] + 0.004
+	store.save_area({"elements": [first]}, corner, frame)
+	_check(store.coverage(other) == "part", "a partly covered cell is marked incomplete")
+	store.save_area({"elements": [second]}, corner, frame)
+	var merged = JSON.parse_string(FileAccess.get_file_as_string(store.file_of(other)))
+	_check(merged["elements"].size() == 2, "partial downloads are merged")
+	store.save_area({"elements": [first]}, there, frame)
+	_check(store.coverage(other) == "full" and not FileAccess.file_exists(store.path_of(other, "part")),
+		"a complete download replaces the incomplete copy")
+
+	var source := TEMP + "/region.json"
+	_write(source, "{}")
+	_check(store.needs_import(source), "a new saved map needs splitting")
+	store.mark_imported(source)
+	_check(not store.needs_import(source), "an unchanged saved map is not split again")
+
+	for cell in _cell_block(1569, 1571):
+		store.save_area({"elements": [], "nz_detail": 2},
+			grid.geo_bounds_of([cell], frame), frame)
+	_check(store.has_detail(Vector2i(1569, -5181)) and not store.has_detail(home),
+		"cells saved with details are remembered")
+	var wanted: Array = store.cells_to_download(home, Vector2(1, 0), 3)
+	var ahead := not wanted.is_empty()
+	for cell in wanted:
+		ahead = ahead and cell.x > 1571 and store.coverage(cell) != "full"
+	_check(ahead, "next download is the missing area ahead of the car")
+	return true
+
+
+## Two neighbouring cells must build each piece of road exactly once.
+func _test_chunks() -> bool:
+	var grid = load("res://src/streaming/cell_grid.gd")
+	var frame = _frame_at_origin()
+	var store = load("res://src/streaming/cell_store.gd").new(TEMP + "/chunk_cells")
+	var cells := [Vector2i(1570, -5181), Vector2i(1571, -5181)]
+	store.save_area({"elements": [_long_road(frame, -100, 900)]},
+		grid.geo_bounds_of(cells, frame), frame)
+	var triangles := 0
+	var each_has_road := true
+	var named := false
+	for cell in cells:
+		var job = load("res://src/streaming/chunk_builder.gd").new()
+		job.cell = cell
+		job.path = store.file_of(cell)
+		job.frame = frame
+		job.run()
+		_check(job.result.get("error", "none") == "", "map cell %s builds" % cell)
+		var count := 0
+		for tile in job.result["tiles"]:
+			count += floori(tile["road"].size() / 3.0)
+		each_has_road = each_has_road and count > 0
+		triangles += count
+		if cell.x == 1570:
+			# The origin, measured from this cell's corner.
+			var origin: PackedFloat64Array = frame.origin_grid()
+			var local: Vector2 = Vector2(origin[0] - cell.x * 1000.0, origin[1] - cell.y * 1000.0)
+			named = job.result["streets"].name_near(local) == "Long Road"
+	_check(each_has_road and triangles == 20,
+		"road across two cells is built once: %d triangles" % triangles)
+	_check(named, "street name is found in a map cell")
+	return true
+
+
+func _run_import(path: String, folder: String, cancelled := false):
+	var importer = load("res://src/import/pbf_importer.gd").new()
+	var store = load("res://src/streaming/cell_store.gd").new(folder)
+	importer.setup(path, PackedFloat64Array([-43.56, 172.60, -43.50, 172.70]), store,
+		_frame_at_origin())
+	importer.cancel = cancelled
+	importer.run()
+	return importer
+
+
+## The saved ways of a map square, by id.
+func _ways_in(store, cell: Vector2i) -> Dictionary:
+	var ways: Dictionary = {}
+	var saved = JSON.parse_string(FileAccess.get_file_as_string(store.file_of(cell)))
+	if saved is Dictionary:
+		for way in saved["elements"]:
+			ways[int(way["id"])] = way
+	return ways
+
+
+## Reads a made-up .osm.pbf file into map squares.
+func _test_import() -> bool:
+	var folder := TEMP + "/import_cells"
+	var done: Dictionary = _run_import(FIXTURE, folder).result
+	_check(done["error"] == "" and not done["cancelled"], "map file imports: %s" % done["error"])
+	_check(done["roads"] == 3 and done["water"] == 1 and done["squares"] == 10,
+		"roads and water chosen: %d, %d in %d squares"
+		% [done["roads"], done["water"], done["squares"]])
+
+	var store = load("res://src/streaming/cell_store.gd").new(folder)
+	store.world_frame = _frame_at_origin()
+	var home := Vector2i(1570, -5181)
+	var ways := _ways_in(store, home)
+	_check(ways.size() == 3 and ways.has(4000000001) and ways.has(4000000002)
+		and ways.has(4000000006), "only drivable roads are kept")
+	var quoted: Dictionary = ways[4000000002]["tags"]
+	_check(quoted["name"] == "The \"Quoted\" Ōtākaro Road" and quoted["lanes"] == "2"
+		and quoted["oneway"] == "yes" and not quoted.has("surface"), "road names and tags are read")
+	var gap: Dictionary = ways[4000000006]
+	_check(gap["nodes"].size() == 5 and gap["geometry"].size() == 5,
+		"a point missing from the file is skipped")
+	var fine: Dictionary = gap["geometry"][2]
+	var single: Dictionary = gap["geometry"][4]
+	_check(absf(fine["lat"] + 43.5280123) < 0.000002 and absf(fine["lon"] - 172.6361234) < 0.000002,
+		"a differently scaled block is read correctly")
+	_check(absf(single["lat"] + 43.5282) < 0.000002 and absf(single["lon"] - 172.6383) < 0.000002
+		and int(gap["nodes"][4]) == 9000000600, "a single point and large ids are read correctly")
+	_check(store.coverage(Vector2i(1572, -5181)) == "full"
+		and _ways_in(store, Vector2i(1572, -5181)).has(4000000001), "a long road reaches each square")
+	var river := _ways_in(store, Vector2i(1570, -5180))
+	_check(river.has(4000000005) and river[4000000005]["geometry"].size() == 10,
+		"only the nearby part of a river is saved")
+
+	var empty := Vector2i(1570, -5183)
+	_check(store.coverage(empty) == "full" and not store.has_data(empty),
+		"an empty square in the imported area is complete")
+	_check(store.coverage(Vector2i(1570, -5190)) == "none", "outside the imported area is not")
+	_check(not store.is_empty(), "the import is remembered")
+
+	var job = load("res://src/streaming/chunk_builder.gd").new()
+	job.cell = home
+	job.path = store.file_of(home)
+	job.frame = _frame_at_origin()
+	job.run()
+	_check(job.result.get("error", "none") == "" and not job.result["tiles"].is_empty(),
+		"an imported square builds into roads")
+	var frame = _frame_at_origin()
+	var grid: PackedFloat64Array = frame.to_grid(-43.5309, 172.6377)
+	var local := Vector2(grid[0] - home.x * 1000.0, grid[1] - home.y * 1000.0)
+	_check(job.result.get("streets") != null and job.result["streets"].name_near(local) == "Long Road",
+		"an imported road is where it belongs")
+
+	var stopped: Dictionary = _run_import(FIXTURE, TEMP + "/cancel_cells", true).result
+	_check(stopped["cancelled"] and stopped["squares"] == 0, "an import can be cancelled")
+	var wrong := TEMP + "/wrong.pbf"
+	_write(wrong, "This is not a map file.")
+	_check(_run_import(wrong, TEMP + "/wrong_cells").result["error"] != "", "a wrong file is refused")
+	var whole := FileAccess.get_file_as_bytes(FIXTURE)
+	var cut := TEMP + "/cut.pbf"
+	var file := FileAccess.open(cut, FileAccess.WRITE)
+	file.store_buffer(whole.slice(0, whole.size() - 10))
+	file.close()
+	_check(_run_import(cut, TEMP + "/cut_cells").result["error"] != "", "a cut-off file is refused")
+	return true
+
+
+## Runs the real main scene on made-up map cells: cockpit, menus, then a drive
+## across the origin shift, loading, unloading and an area update.
+func _test_game() -> bool:
+	var grid = load("res://src/streaming/cell_grid.gd")
+	var frame = _frame_at_origin()
+	var store = load("res://src/streaming/cell_store.gd").new(CELLS)
+	var cross := _osm_way(frame, 901, "Cross Street", [100200, 5],
+		[Vector2(200, 0), Vector2(200, 100)])
+	var block := _cell_block(1569, 1577)
+	store.save_area({"elements": [_long_road(frame, -100, 6500), cross]},
+		grid.geo_bounds_of(block, frame), frame)
+
+	var game = load("res://scenes/main.tscn").instantiate()
+	game.cell_dir = CELLS
+	game.use_saved_region = false
+	game.terrain_dir = TEMP + "/no_elevation"
+	game.terrain_downloads = false  # The tests make no network requests.
+	add_child(game)
+	await _frames(180)
+	var streamer = game._streamer
+	_check(game._car != null and game._car.wheels_on_ground == 4
+		and game._car.surface_name() == "road", "game starts with you in a car on the road")
+	_check(game._drive_hud.visible and game._car_camera.current and not game._car_camera.chase,
+		"cockpit view and speedometer shown")
+	_check(not game._hud.panel_shown(), "setup panel hidden while driving")
+	_check(streamer.road_name_near(game._here()) == "Long Road", "current street name shown")
+	game._reset_car()
+	await _frames(60)
+	_check(game._car != null and game._car_camera.current, "car can be reset")
+	game._pause.open()
+	_check(get_tree().paused, "game pauses")
+	game._pause.close()
+	_check(not get_tree().paused, "game resumes")
+	game._open_setup()
+	_check(game._hud.panel_shown(), "map data panel opens from the menu")
+	game._close_setup()
+	_check(not game._hud.panel_shown(), "map data panel closes")
+
+	# Drive past 1 km, where the world is moved back towards zero.
+	streamer.load_now(Vector2(970, 0), 600.0)
+	game._start_driving(Vector2(970, 0))
+	game._car.keyboard = false
+	await _frames(120)
+	game._car.input_forward = true
+	var last: PackedFloat64Array = streamer.grid_at(game._here())
+	var biggest_step := 0.0
+	var speed_before := 0.0
+	var speed_after := -1.0
+	var grounded := true
+	for i in 960:
+		var speed: float = game._car.forward_speed()
+		await get_tree().physics_frame
+		var now: PackedFloat64Array = streamer.grid_at(game._here())
+		biggest_step = maxf(biggest_step, Vector2(now[0] - last[0], now[1] - last[1]).length())
+		last = now
+		grounded = grounded and game._car.wheels_on_ground == 4
+		if streamer.offset_x == 0.0:
+			speed_before = speed
+		elif speed_after < 0.0:
+			await _frames(30)
+			speed_after = game._car.forward_speed()
+			last = streamer.grid_at(game._here())
+			break
+	_check(streamer.offset_x == 1000.0 and absf(game._car.position.x) < 50.0,
+		"world re-centres while driving: offset %.0f, car x %.1f"
+		% [streamer.offset_x, game._car.position.x])
+	_check(biggest_step < 0.5, "true position never jumps: %.3f m" % biggest_step)
+	_check(grounded and game._car.surface_name() == "road", "car stays on the road during the shift")
+	_check(speed_after >= speed_before - 0.5 and speed_after > 5.0,
+		"speed is kept: %.1f then %.1f m/s" % [speed_before, speed_after])
+
+	# Jump far east: new cells load, distant cells are freed.
+	var start_cell := Vector2i(1569, -5181)
+	_check(streamer.chunks.has(start_cell), "starting area is in memory")
+	var target: Vector2 = Vector2(4900.0 - streamer.offset_x, 0.0)
+	streamer.load_now(target, 600.0)
+	game._start_driving(target)
+	game._car.keyboard = false
+	await _frames(120)
+	_check(not streamer.chunks.has(start_cell), "distant map cells are unloaded")
+	var distant := Vector2i(1577, -5181)
+	for i in 1200:
+		if streamer.chunks.has(distant):
+			break
+		await get_tree().physics_frame
+	_check(streamer.chunks.has(distant), "map cells load in the background")
+	_check(streamer.chunks.size() <= streamer.MAX_CHUNKS,
+		"memory limit respected: %d cells" % streamer.chunks.size())
+	var geo: PackedFloat64Array = streamer.geo_at(game._here())
+	var true_grid: PackedFloat64Array = frame.to_grid(geo[0], geo[1])
+	var origin: PackedFloat64Array = frame.origin_grid()
+	_check(absf(true_grid[0] - origin[0] - 4900.0) < 2.0
+		and absf(true_grid[1] - origin[1] + 2.0) < 1.0, "geographic position stays accurate")
+	_check(game._car.wheels_on_ground == 4 and game._car.surface_name() == "road",
+		"car drives on newly loaded cells")
+
+	# Newly downloaded data replaces loaded cells without restarting.
+	var added := _osm_way(frame, 902, "New Street", [6, 7],
+		[Vector2(4850, 40), Vector2(4950, 40)])
+	var car_before = game._car
+	game._on_area_received({"elements": [_long_road(frame, -100, 6500), cross, added]},
+		grid.geo_bounds_of(block, frame))
+	var spot: Vector2 = Vector2(4900.0 - streamer.offset_x, 40.0)
+	for i in 2400:
+		if streamer.road_name_near(spot) == "New Street":
+			break
+		await get_tree().physics_frame
+	_check(streamer.road_name_near(spot) == "New Street", "downloaded area appears while driving")
+	_check(game._car == car_before, "the car is not moved by a download")
+
+	# A download that must wait is queued, then sent once.
+	var real = game._provider
+	var fake := FakeProvider.new()
+	game.add_child(fake)
+	game._provider = fake
+	game._store = load("res://src/streaming/cell_store.gd").new(TEMP + "/no_cells")
+	game._download_area()
+	for i in 3:
+		await get_tree().process_frame
+	_check(fake.requests == 0 and game._current_notice().contains("starts in"),
+		"a download that must wait is queued")
+	fake.wait = 0
+	for i in 3:
+		await get_tree().process_frame
+	_check(fake.requests == 1, "the queued download is sent by itself")
+	game._download_area()
+	_check(fake.requests == 1 and game._current_notice().contains("already running"),
+		"a second download waits for the first")
+	game._provider = real
+
+	# Import a map file from inside the game.
+	game._start_import(FIXTURE, 0)
+	_check(game._car == null, "driving stops during an import")
+	var started := Time.get_ticks_msec()
+	while game._importer != null and Time.get_ticks_msec() - started < 20000:
+		await get_tree().process_frame
+	_check(game._importer == null and game._car != null and game._hud.panel_shown()
+		and game._hud._status.text.contains("Import finished"), "the import finishes in the game")
+	_check(game._store.coverage(Vector2i(1570, -5183)) == "full",
+		"the game knows the imported area")
+	game.queue_free()
+	await _frames(2)
+	return true
+
+
+func _test_buildings() -> bool:
+	var builder_script = load("res://src/buildings/building_builder.gd")
+	var flat := func(_point: Vector2) -> float: return 0.0
+	var house := PackedVector2Array([Vector2(0, 0), Vector2(12, 0), Vector2(12, 8),
+		Vector2(0, 8), Vector2(0, 0)])
+	var builder = builder_script.new()
+	builder.add(house, {"building": "house"}, 5, flat)
+	var top := 0.0
+	for vertex in builder.vertices:
+		top = maxf(top, vertex.y)
+	_check(builder.count == 1 and builder.solid.size() == 24, "a house has four solid walls")
+	_check(top > 3.5 and top < 6.0, "a house has a raised roof: %.1f m" % top)
+	var outward := true
+	for i in builder.vertices.size():
+		var normal: Vector3 = builder.normals[i]
+		if absf(normal.y) < 0.01 and builder.vertices[i].y < 2.0:
+			var out: Vector3 = builder.vertices[i] - Vector3(6.0, builder.vertices[i].y, 4.0)
+			outward = outward and normal.dot(out) > 0.0
+	_check(outward, "walls face outwards")
+	var tall = builder_script.new()
+	tall.add(house, {"building": "office", "height": "30 m"}, 6, flat)
+	var highest := 0.0
+	for vertex in tall.vertices:
+		highest = maxf(highest, vertex.y)
+	_check(absf(highest - 30.0) < 0.1, "the mapped height is used: %.1f m" % highest)
+	var passage = builder_script.new()
+	passage.set_roads([{"kind": "residential", "tags": {},
+		"points": PackedVector2Array([Vector2(6, -20), Vector2(6, 20)])}])
+	passage.add(house, {"building": "house"}, 7, flat)
+	_check(passage.solid.size() == 12, "a road through a building leaves it open")
+	var parser = load("res://src/map/osm_json_parser.gd")
+	var text := """{"elements":[{"type":"way","id":9,"tags":{"building":"yes"},"geometry":[
+{"lat":-43.53,"lon":172.63},{"lat":-43.53,"lon":172.6301},{"lat":-43.5301,"lon":172.6301}]}]}"""
+	_check(parser.parse(text, false)["data"].buildings.size() == 1, "buildings are read")
+	return true
+
+
+## One made-up elevation tile in which the ground rises to the east.
+func _test_terrain() -> bool:
+	var tiles_script = load("res://src/terrain/elevation_tiles.gd")
+	var tiles = tiles_script.new(TEMP + "/elevation")
+	var image := Image.create_empty(256, 256, false, Image.FORMAT_RGB8)
+	for x in 256:
+		for y in 256:
+			image.set_pixel(x, y, Color8(128, x, 0))  # Height = x metres.
+	var png := image.save_png_to_buffer()
+	var tile := Vector3i(floori(tiles_script.tile_x(ORIGIN_LON, 14)),
+		floori(tiles_script.tile_y(ORIGIN_LAT, 14)), 14)
+	_check(not tiles.any(), "no hills before a download")
+	_check(not tiles.save(tile, "not a picture".to_utf8_buffer()), "a damaged tile is refused")
+	_check(tiles.save(tile, png) and tiles.any() and tiles.covers(ORIGIN_LAT, ORIGIN_LON),
+		"an elevation tile is saved")
+	_check(absf(tiles.heights_of(tile)[256 + 100] - 100.0) < 0.01, "heights are decoded")
+	var sampler = load("res://src/terrain/elevation_sampler.gd").new(tiles)
+	var middle_lon := (tile.x + 0.5) / float(1 << 14) * 360.0 - 180.0
+	var height: float = sampler.height(ORIGIN_LAT, middle_lon)
+	_check(absf(height - 127.5) < 0.1, "height between pixels: %.2f" % height)
+	_check(is_nan(sampler.height(-41.0, 175.0)), "no height where there is no data")
+
+	var frame = _frame_at_origin()
+	var cell := Vector2i(1570, -5181)
+	var job = load("res://src/streaming/chunk_builder.gd").new()
+	job.cell = cell
+	job.path = ""
+	job.frame = frame
+	job.tiles = tiles
+	job.run()
+	_check(job.result["error"] == "" and not job.result["ground"].is_empty(),
+		"a cell with only hills builds")
+	var grid_script = load("res://src/terrain/height_grid.gd")
+	var terrain = grid_script.new()
+	terrain.setup(sampler, job._geo_of)
+	terrain.add_roads([{"width": 7.0,
+		"points": PackedVector2Array([Vector2(300, 100), Vector2(300, 900)])}])
+	# The cell is placed so that some of it lies on the tile.
+	var road := PackedVector3Array([Vector3(100, 0.02, 100), Vector3(160, 0.02, 100),
+		Vector3(160, 0.02, 170)])
+	var laid: PackedVector3Array = terrain.drape(road)
+	var follows := laid.size() >= 3
+	var area := 0.0
+	for i in range(0, laid.size(), 3):
+		var a := Vector2(laid[i].x, laid[i].z)
+		var b := Vector2(laid[i + 1].x, laid[i + 1].z)
+		var c := Vector2(laid[i + 2].x, laid[i + 2].z)
+		area += absf((b - a).cross(c - a)) * 0.5
+		var centre := (laid[i] + laid[i + 1] + laid[i + 2]) / 3.0
+		follows = follows and absf(centre.y - terrain.height(Vector2(centre.x, centre.z))
+			- 0.02) < 0.01
+	_check(follows, "roads lie on the ground")
+	_check(absf(area - 2100.0) < 1.0, "cutting a road keeps its area: %.1f" % area)
+	if not terrain.flat:
+		_check(absf(terrain.height(Vector2(296.5, 500)) - terrain.height(Vector2(303.5, 500)))
+			< 0.05, "the ground is level across a road")
+	if not terrain.flat:
+		var river = grid_script.new()
+		river.setup(sampler, job._geo_of)
+		var line := PackedVector2Array([Vector2(300, 100), Vector2(300, 900)])
+		river.add_channels([line])
+		var bank: float = river.road_height(Vector2(300, 500))
+		_check(absf(bank - river.height(Vector2(300, 500)) - 2.8) < 0.01,
+			"a river bed is cut, but road height ignores it")
+		var beside = grid_script.new()
+		beside.setup(sampler, job._geo_of)
+		beside.add_roads([{"width": 7.0, "points": line}])
+		beside.add_channels([line])
+		_check(is_equal_approx(beside.height(Vector2(300, 500)),
+			beside.road_height(Vector2(300, 500))), "no river bed under a road")
+	if not terrain.flat:
+		var coast = grid_script.new()
+		coast.setup(sampler, job._geo_of)
+		# Drawn northwards (towards -Z), so the sea is to the east.
+		coast.add_coast([PackedVector2Array([Vector2(505, 1100), Vector2(505, 500),
+			Vector2(505, -100)])])
+		_check(coast.is_sea(Vector2(555, 500)) and coast.is_sea(Vector2(905, 305)),
+			"the sea is on the right of the coastline")
+		_check(not coast.is_sea(Vector2(455, 500)) and not coast.is_sea(Vector2(105, 805)),
+			"land is on its left")
+		_check(is_zero_approx(coast.height(Vector2(755, 500))), "the sea is at sea level")
+		var shore: Dictionary = coast.build_mesh()
+		var seen := {}
+		for uv in shore["arrays"][Mesh.ARRAY_TEX_UV]:
+			seen[snappedf(uv.x, 0.1)] = true
+		_check(seen.size() == 3, "the mesh marks land, shallows and deep water")
+		var causeway = grid_script.new()
+		causeway.setup(sampler, job._geo_of)
+		causeway.add_roads([{"width": 7.0,
+			"points": PackedVector2Array([Vector2(700, 100), Vector2(700, 900)])}])
+		causeway.add_coast([PackedVector2Array([Vector2(505, 1100), Vector2(505, -100)])])
+		_check(not causeway.is_sea(Vector2(701, 505)), "a road over the water stays on land")
+	var offsets: PackedFloat64Array = load("res://src/terrain/far_builder.gd").offsets()
+	_check(offsets[0] == -150000.0 and offsets[offsets.size() - 1] == 150000.0
+		and offsets.size() < 220, "distant landscape grid: %d lines" % offsets.size())
+	var downloader = load("res://src/terrain/elevation_downloader.gd")
+	var wanted: Array = downloader.missing_tiles(tiles, ORIGIN_LAT, ORIGIN_LON)
+	_check(not wanted.has(tile) and wanted.size() > 20 and wanted.size() < 120,
+		"%d elevation tiles requested for a new area" % wanted.size())
+	return true
+
+
+## Trees and detailed landmarks.
+func _test_detail() -> bool:
+	var parser = load("res://src/map/osm_json_parser.gd")
+	var text := """{"elements":[
+{"type":"node","id":1,"lat":-43.53,"lon":172.63,"tags":{"natural":"tree"}},
+{"type":"node","id":2,"lat":-43.531,"lon":172.63,"tags":{"man_made":"chimney"}},
+{"type":"way","id":3,"tags":{"natural":"wood"},"geometry":[
+{"lat":-43.53,"lon":172.63},{"lat":-43.53,"lon":172.631},{"lat":-43.531,"lon":172.631}]},
+{"type":"relation","id":4,"tags":{"type":"multipolygon","building":"church"},"members":[
+{"type":"way","role":"outer","geometry":[{"lat":-43.53,"lon":172.63},
+{"lat":-43.53,"lon":172.631},{"lat":-43.531,"lon":172.631}]},
+{"type":"way","role":"outer","geometry":[{"lat":-43.53,"lon":172.63},
+{"lat":-43.531,"lon":172.63},{"lat":-43.531,"lon":172.631}]}]}]}"""
+	var data = parser.parse(text, false)["data"]
+	_check(data.trees.size() == 2 and data.greens.size() == 1, "trees and woods are read")
+	_check(data.buildings.size() == 2, "towers and multi-part buildings are read")
+
+	var planter = load("res://src/vegetation/tree_planter.gd").new()
+	planter.setup(Rect2(0, 0, 1000, 1000), func(_point: Vector2) -> float: return 0.0)
+	var line := PackedVector2Array([Vector2(0, 50), Vector2(100, 50)])
+	planter.keep_clear(line, 10.0)
+	planter.add_single(Vector2(20, 52))
+	_check(planter.count == 0, "no tree on a road")
+	planter.add_area(PackedVector2Array([Vector2(0, 0), Vector2(100, 0), Vector2(100, 100),
+		Vector2(0, 100)]), "wood")
+	var clear := true
+	for shape in planter.placed:
+		for tree in shape:
+			clear = clear and absf(tree.origin.z - 50.0) >= 10.0
+	_check(planter.count > 40 and clear, "a wood is planted beside the road: %d" % planter.count)
+	var meshes: Array = load("res://src/vegetation/tree_meshes.gd").make(Vector3.UP)
+	_check(meshes.size() == 2 and meshes[0].get_surface_count() > 0, "tree shapes are made")
+
+	var spire = load("res://src/buildings/building_builder.gd").new()
+	spire.add(PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(10, 10),
+		Vector2(0, 10)]), {"building": "yes", "height": "30", "roof:shape": "pyramidal",
+		"roof:height": "10"}, 8, func(_point: Vector2) -> float: return 0.0)
+	var highest := 0.0
+	var pointed := true
+	for vertex in spire.vertices:
+		highest = maxf(highest, vertex.y)
+		if vertex.y > 29.9:
+			pointed = pointed and Vector2(vertex.x, vertex.z).distance_to(Vector2(5, 5)) < 0.5
+	_check(absf(highest - 30.0) < 0.1 and pointed, "a spire reaches a point: %.1f" % highest)
+	return true
+
+
+## Made-up ground: a dip or a hill between x = 45 and x = 155.
+class FakeTerrain:
+	var middle := 0.0
+
+	func height(point: Vector2) -> float:
+		return middle if point.x > 45.0 and point.x < 155.0 else 0.0
+
+	func road_height(_point: Vector2) -> float:
+		return 0.0
+
+	func natural(point: Vector2) -> float:
+		return height(point)
+
+
+func _test_structures() -> bool:
+	var script = load("res://src/structures/structure_builder.gd")
+	var graph_script = load("res://src/roads/road_graph.gd")
+	var built: Array = []
+	for tags in [{"bridge": "yes", "layer": "1"}, {"tunnel": "yes", "layer": "-1"}]:
+		var roads := [
+			_road("residential", [1, 2], [Vector2(0, 0), Vector2(40, 0)]),
+			_road("residential", [2, 3], [Vector2(40, 0), Vector2(160, 0)], tags),
+			_road("residential", [3, 4], [Vector2(160, 0), Vector2(200, 0)]),
+		]
+		var parts: Array = script.split(roads)
+		_check(parts[0].size() == 2 and parts[1].size() == 1, "%s road set apart" % tags.keys()[0])
+		var graph = graph_script.new()
+		graph.build(parts[0], FlatFrame.new())
+		var ground := FakeTerrain.new()
+		ground.middle = -8.0 if tags.has("bridge") else 30.0
+		var structures = script.new()
+		structures.build(parts[1], graph.ways, FlatFrame.new(), ground,
+			Rect2(-100, -100, 400, 200))
+		built.append([structures, ground])
+
+	var bridge = built[0][0]
+	var level: bool = not bridge.road.is_empty()
+	for vertex in bridge.road:
+		level = level and absf(vertex.y - 0.02) < 0.01
+	_check(level, "a bridge deck stays level over a dip")
+	var lowest := 0.0
+	for vertex in bridge.vertices:
+		lowest = minf(lowest, vertex.y)
+	_check(lowest < -7.0 and not bridge.solid.is_empty(), "a bridge has piers and side walls")
+
+	var tunnel = built[1][0]
+	var floor_level: bool = not tunnel.road.is_empty()
+	for vertex in tunnel.road:
+		floor_level = floor_level and absf(vertex.y - 0.02) < 0.01
+	_check(floor_level and not tunnel.lining.is_empty(), "a tunnel runs level under a hill")
+	_check(script.inside_tunnel(tunnel.tunnels, Vector3(100, 1, 0))
+		and not script.inside_tunnel(tunnel.tunnels, Vector3(100, 30, 0)),
+		"inside and above a tunnel are told apart")
+	var openings: Array = tunnel.cuts(built[1][1])
+	var faces := PackedVector3Array([
+		Vector3(40, 0, -4), Vector3(50, 0, -4), Vector3(40, 0, 6),
+		Vector3(40, 0, 50), Vector3(50, 0, 50), Vector3(40, 0, 60)])
+	var kept: PackedVector3Array = script.open_ground(faces, openings)
+	_check(not openings.is_empty() and kept.size() == 3, "the tunnel mouth is open")
+	return true
+
+
+## Choosing and saving squares automatically. Nothing is requested.
+func _test_auto_download() -> bool:
+	var script = load("res://src/map/auto_downloader.gd")
+	var frame = _frame_at_origin()
+	var grid = load("res://src/streaming/cell_grid.gd")
+	var store = load("res://src/streaming/cell_store.gd").new(TEMP + "/auto_cells")
+	store.world_frame = frame
+	var x := 1570500.0
+	var y := -5180500.0
+	var here: Vector2i = grid.cell_of(x, y)
+	var first: Array = script.next_cells(store, x, y, Vector2.RIGHT, {})
+	_check(first.size() == 4 and first.has(here + Vector2i(1, 0)),
+		"missing squares are chosen, ahead first: %s" % str(first))
+	var other = load("res://src/streaming/cell_store.gd").new(TEMP + "/auto_cells")
+	other.world_frame = frame
+	other.save_area({"elements": [], "nz_detail": 5}, grid.geo_bounds_of(first, frame), frame)
+	store.forget(first)
+	var again: Array = script.next_cells(store, x, y, Vector2.RIGHT, {})
+	var repeated := false
+	for cell in again:
+		repeated = repeated or first.has(cell)
+	_check(not again.is_empty() and not repeated, "saved squares are not asked for again")
+	var auto = script.new()
+	auto.allowed = false
+	_check(not auto.is_active() and auto.status() == "", "downloads are off in tests")
+	auto.free()
+	return true
+
+
+## Fitting photo tiles onto a square, with made-up one-colour tiles.
+func _test_aerial_photos() -> bool:
+	var photos = load("res://src/imagery/photo_tiles.gd")
+	var aerial = load("res://src/imagery/aerial_photos.gd")
+	var frame = _frame_at_origin()
+	var cell: Vector2i = load("res://src/streaming/cell_grid.gd").cell_of(1570500.0, -5180500.0)
+	var plan: Dictionary = photos.plan(cell, frame, 16)
+	var crop: Rect2i = plan["crop"]
+	var u: Vector3 = plan["u"]
+	var v: Vector3 = plan["v"]
+	var inside := true
+	var exact := true
+	for x in [0.0, 500.0, 1000.0]:
+		for z in [0.0, 500.0, 1000.0]:
+			var at := Vector3(x, z, 1.0)
+			var uv := Vector2(u.dot(at), v.dot(at))
+			inside = inside and uv.x > 0.0 and uv.x < 1.0 and uv.y > 0.0 and uv.y < 1.0
+			var pixel: PackedFloat64Array = photos.pixel_of(cell, frame, 16, x, z)
+			var off := Vector2(uv.x * crop.size.x - (pixel[0] - crop.position.x),
+				uv.y * crop.size.y - (pixel[1] - crop.position.y))
+			exact = exact and off.length() < 1.0
+	_check(inside, "the whole square lies inside its photo")
+	_check(exact, "photo positions are right to within a pixel")
+	var tiles: Array = plan["tiles"]
+	_check(tiles.size() >= 4 and tiles.size() <= 25, "a coarse square needs %d tiles" % tiles.size())
+	var folder := TEMP + "/imagery"
+	var red := Image.create_empty(256, 256, false, Image.FORMAT_RGBA8)
+	red.fill(Color(1.0, 0.0, 0.0))
+	var bytes := red.save_webp_to_buffer()
+	_check(photos.is_webp(bytes) and not photos.is_webp(PackedByteArray([1, 2, 3])),
+		"photo files are recognised")
+	var saved := true
+	for i in tiles.size():
+		# The first tile has no photo.
+		saved = photos.save(folder, tiles[i], bytes if i > 0 else PackedByteArray()) and saved
+	_check(saved, "photo tiles are saved")
+	var small: Image = photos.compose(plan, folder, 256)
+	_check(small != null and maxi(small.get_width(), small.get_height()) == 256
+		and small.has_mipmaps(), "tiles are joined and reduced")
+	var picture: Image = photos.compose(plan, folder, 4096)
+	var middle := picture.get_pixel(picture.get_width() >> 1, picture.get_height() >> 1)
+	_check(middle.r > 0.9 and middle.g < 0.1 and middle.a > 0.9, "the picture holds the photos")
+	_check(picture.get_pixel(0, 0).a < 0.1, "a place without a photo stays clear")
+	var key := "abcDEF123456abcDEF123456"
+	_check(aerial.clean_key(" %s " % key) == key
+		and aerial.clean_key("https://x.test/{z}.webp?api=%s&a=1" % key) == key
+		and aerial.clean_key("not a key") == "", "keys are read from text or an address")
+	_check(aerial.wanted_level(100.0, 0) == 2 and aerial.wanted_level(700.0, 2) == 2
+		and aerial.wanted_level(700.0, 1) == 1 and aerial.wanted_level(1500.0, 2) == 1,
+		"sharp photos only near the car")
+	return true
+
+
+## Street signs: tags to signs, where they stand, and the saved-cell flag.
+func _test_signs() -> bool:
+	var rules = load("res://src/signs/sign_rules.gd")
+	_check(rules.speed_of({"maxspeed": "50"}) == 50 and rules.speed_of({"maxspeed": "48"}) == 50,
+		"speed limit read and snapped to a sign")
+	_check(rules.speed_of({"maxspeed": "30 mph"}) == 0 and rules.speed_of({"maxspeed": "none"}) == 0
+		and rules.speed_of({}) == 0, "unusable speed limits give no sign")
+	_check(rules.crossing_has_sign({"crossing": "zebra"}) and not rules.crossing_has_sign(
+		{"crossing": "traffic_signals"}), "only marked crossings get a warning sign")
+	_check(rules.direction_of("stop", {"direction": "forward"}) == "forward"
+		and rules.direction_of("stop", {}) == "", "stop direction read")
+
+	var data = load("res://src/map/map_data.gd").new()
+	var graph = load("res://src/roads/road_graph.gd").new()
+	var frame := FlatFrame.new()
+	# A T junction: "Main Road" runs east to west (ids 1-2-3), "Side Street" comes
+	# in from the north and ends on it at node 2. Main has a limit of 60, Side 30.
+	var main_road := _road("residential", [1, 2, 3],
+		[Vector2(-100, 0), Vector2(0, 0), Vector2(100, 0)], {"maxspeed": "60"})
+	main_road["name"] = "Main Road"
+	var side := _road("residential", [4, 2], [Vector2(0, -100), Vector2(0, 0)],
+		{"maxspeed": "30"})
+	side["name"] = "Side Street"
+	graph.build([main_road, side], frame)
+	data.signs.append({"id": 2, "kind": "give_way", "lat": 0.0, "lon": 0.0, "tags": {}})
+	data.signs.append({"id": 2, "kind": "crossing", "lat": 0.0, "lon": 0.0,
+		"tags": {"crossing": "zebra"}})
+	var planner = load("res://src/signs/sign_planner.gd").new()
+	planner.plan(data, graph, load("res://src/terrain/height_grid.gd").new(),
+		Rect2(-500.0, -500.0, 1000.0, 1000.0))
+	var give_way: Array = []
+	var speeds: Array = []
+	var blades := 0
+	var poles := 0
+	for item in planner.items:
+		if item["kind"] == "give_way":
+			give_way.append(item)
+		elif str(item["kind"]).begins_with("speed_"):
+			speeds.append(item)
+		elif item["kind"] == "blade":
+			blades += 1
+		elif item["kind"] == "blade_pole":
+			poles += 1
+	# Only the road that ends at the junction gives way, not the one running through.
+	_check(give_way.size() == 1, "one give way sign at the T junction: %d" % give_way.size())
+	if give_way.size() == 1:
+		var at: Vector3 = give_way[0]["pos"]
+		# Side Street runs south (towards +z) into the junction. On the left of
+		# traffic heading south is the east side: x > 0. The sign is before the road, z < 0.
+		_check(at.x > 0.0 and at.z < 0.0, "give way sign on the left, before the junction: %s" % str(at))
+		# It faces the oncoming traffic, which is to the north: its front looks along -z.
+		var look := Vector3(sin(float(give_way[0]["yaw"])), 0.0, cos(float(give_way[0]["yaw"])))
+		_check(look.z < -0.99, "give way sign faces the oncoming traffic: %s" % str(look))
+	_check(blades == 2 and poles == 1, "one street name pole with two blades (%d, %d)" % [blades, poles])
+	var texts: Array = []
+	for item in planner.items:
+		if item["kind"] == "blade":
+			texts.append(item["text"])
+	_check(texts.has("Main Road") and texts.has("Side Street"), "blades carry both street names")
+	# Side Street (30) joins Main Road (60): a 30 sign is needed, Main Road's limit
+	# is unchanged at the through node, so Main's own ends (dead ends here) need none.
+	var has_30 := false
+	for item in speeds:
+		has_30 = has_30 or item["kind"] == "speed_30"
+	_check(has_30, "a 30 km/h sign where Side Street starts at the junction")
+	_check(planner.solid.size() > 0 and planner.solid.size() % 36 == 0, "poles have collision")
+
+	# Parsing a mapped stop node.
+	var parser = load("res://src/map/osm_json_parser.gd")
+	var text := JSON.stringify({"elements": [
+		{"type": "node", "id": 77, "lat": -43.5, "lon": 172.6, "tags": {"highway": "stop"}},
+		{"type": "node", "id": 78, "lat": -43.5, "lon": 172.6, "tags": {"highway": "street_lamp"}},
+		{"type": "way", "id": 5, "nodes": [1, 2], "tags": {"highway": "residential"},
+			"geometry": [{"lat": -43.5, "lon": 172.6}, {"lat": -43.501, "lon": 172.6}]}]})
+	var parsed: Dictionary = parser.parse(text)
+	_check(parsed["data"] != null and parsed["data"].signs.size() == 1
+		and parsed["data"].signs[0]["id"] == 77 and parsed["data"].signs[0]["kind"] == "stop",
+		"mapped stop node parsed as a sign point")
+
+	# Saved squares remember whether they came with sign points.
+	var grid = load("res://src/streaming/cell_grid.gd")
+	var world = _frame_at_origin()
+	var cells = load("res://src/streaming/cell_store.gd").new(TEMP + "/sign_cells")
+	cells.world_frame = world
+	var here: Vector2i = grid.cell_of(1570500.0, -5180500.0)
+	var bounds: PackedFloat64Array = grid.geo_bounds_of([here], world)
+	cells.save_area({"elements": [], "nz_detail": 2}, bounds, world)
+	cells.forget([here])
+	_check(cells.has_detail(here) and not cells.has_signs(here),
+		"a square saved without sign points is flagged for another download")
+	var auto = load("res://src/map/auto_downloader.gd")
+	_check(auto.needs(cells, here), "such a square is downloaded again")
+	cells.save_area({"elements": [], "nz_detail": 3}, bounds, world)
+	cells.forget([here])
+	_check(cells.has_signs(here) and not cells.has_shops(here) and auto.needs(cells, here),
+		"a square saved without shop names is downloaded once more")
+	cells.save_area({"elements": [], "nz_detail": 4}, bounds, world)
+	cells.forget([here])
+	_check(cells.has_shops(here) and not cells.has_signals(here) and auto.needs(cells, here),
+		"a square saved without traffic signals is downloaded once more")
+	cells.save_area({"elements": [], "nz_detail": 5}, bounds, world)
+	cells.forget([here])
+	_check(cells.has_signals(here) and not auto.needs(cells, here),
+		"a square saved with traffic signals is not downloaded again")
+	var model: Variant = load("res://assets/signs/nz_signs.glb")
+	_check(model is PackedScene, "sign models file loads")
+	if model is PackedScene:
+		var meshes: Dictionary = load("res://src/signs/sign_library.gd").load_meshes()
+		_check(meshes.has("sign_stop") and meshes.has("sign_speed_50") and meshes.has("sign_blade")
+			and meshes.has("sign_blade_pole") and meshes.has("sign_pedestrian")
+			and meshes.has("sign_give_way"), "sign models found by name: %s" % str(meshes.keys()))
+	return true
+
+
+func _test_shops() -> bool:
+	var rules = load("res://src/shops/shop_rules.gd")
+	_check(rules.category_of({"name": "Example Burgers", "amenity": "fast_food"}) == "food"
+		and rules.category_of({"name": "Example Fuel", "amenity": "fuel"}) == "fuel"
+		and rules.category_of({"name": "Example Shop", "shop": "supermarket"}) == "shop",
+		"shops, food places and fuel stations are told apart")
+	_check(rules.category_of({"amenity": "fast_food"}) == ""
+		and rules.category_of({"name": "Empty", "shop": "vacant"}) == "",
+		"places with no name, or empty shops, get no board")
+	var text: String = rules.text_of({"name": "A very long shop name that will not fit on a board"})
+	_check(text.length() <= rules.MAX_NAME, "a long name is shortened")
+	var json := JSON.stringify({"elements": [
+		{"type": "node", "id": 1, "lat": -43.5, "lon": 172.6,
+			"tags": {"name": "Example Cafe", "amenity": "cafe"}},
+		{"type": "way", "id": 2, "tags": {"name": "Example Fuel", "amenity": "fuel"},
+			"geometry": [{"lat": -43.5, "lon": 172.6}, {"lat": -43.5, "lon": 172.601},
+				{"lat": -43.501, "lon": 172.601}, {"lat": -43.5, "lon": 172.6}]}]})
+	var parsed: Dictionary = load("res://src/map/osm_json_parser.gd").parse(json, false)
+	_check(parsed["data"] != null and parsed["data"].shops.size() == 2,
+		"a shop mapped as a point and one mapped as an outline are both read")
+	var provider = load("res://src/map/osm_overpass_provider.gd").new()
+	var query: String = provider.query_for(PackedFloat64Array([-43.6, 172.5, -43.5, 172.6]))
+	provider.free()
+	_check(query.contains("\"shop\"") and query.contains("fast_food"),
+		"the map download asks for named shops and food places")
+	return true
+
+
+func _check(condition: bool, label: String) -> void:
+	if condition:
+		_passed += 1
+		_lines.append("PASS  " + label)
+	else:
+		_failures.append(label)
+		_lines.append("FAIL  " + label)
+
+
+func _write(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(text)
+
+
+func _clean_up() -> void:
+	_remove_folder(TEMP)
+	DirAccess.remove_absolute("user://map_cache/%s.osm.json" % TEMP_REGION)
+
+
+## Deletes a test folder and everything in it.
+func _remove_folder(folder: String) -> void:
+	if not folder.begins_with(TEMP) or not DirAccess.dir_exists_absolute(folder):
+		return
+	for file_name in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder + "/" + file_name)
+	for folder_name in DirAccess.get_directories_at(folder):
+		_remove_folder(folder + "/" + folder_name)
+	DirAccess.remove_absolute(folder)
+
+
+func _report() -> void:
+	var summary := "ALL TESTS PASSED (%d checks)" % _passed
+	if not _failures.is_empty():
+		summary = "TESTS FAILED: %d failed, %d passed" % [_failures.size(), _passed]
+	for line in _lines:
+		print(line)
+	print(summary)
+	var label := RichTextLabel.new()
+	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	label.text = summary + "\n\n" + "\n".join(PackedStringArray(_lines))
+	label.selection_enabled = true
+	add_child(label)
+	if DisplayServer.get_name() == "headless":
+		get_tree().quit(0 if _failures.is_empty() else 1)

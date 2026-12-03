@@ -1,0 +1,7 @@
+.godot/
+# Downloaded map data and secrets live in user:// and must never be committed.
+secrets.cfg
+paid_approvals.cfg
+.env
+*.osm.json
+*.osm.pbf

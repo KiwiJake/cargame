@@ -1,0 +1,54 @@
+{
+  "region": {
+    "id": "christchurch_central",
+    "name": "Christchurch central city",
+    "south": -43.545,
+    "west": 172.617,
+    "north": -43.517,
+    "east": 172.657,
+    "origin_lat": -43.5309,
+    "origin_lon": 172.6365
+  },
+  "provider": "osm_overpass",
+  "providers": {
+    "osm_overpass": {
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "contact": "",
+      "limits": {
+        "max_requests_per_day": 20,
+        "max_megabytes_per_day": 100,
+        "max_response_megabytes": 32,
+        "min_seconds_between_requests": 30
+      }
+    }
+  },
+  "auto_download": {
+    "endpoint": "https://overpass.private.coffee/api/interpreter",
+    "limits": {
+      "max_requests_per_day": 300,
+      "max_megabytes_per_day": 400,
+      "max_response_megabytes": 48,
+      "min_seconds_between_requests": 10
+    }
+  },
+  "imagery": {
+    "url": "https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/{z}/{x}/{y}.webp?api={key}",
+    "near_zoom": 18,
+    "far_zoom": 16,
+    "limits": {
+      "max_requests_per_day": 20000,
+      "max_megabytes_per_day": 600,
+      "max_response_megabytes": 2,
+      "min_seconds_between_requests": 0
+    }
+  },
+  "terrain": {
+    "url": "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+    "limits": {
+      "max_requests_per_day": 2000,
+      "max_megabytes_per_day": 250,
+      "max_response_megabytes": 2,
+      "min_seconds_between_requests": 0
+    }
+  }
+}

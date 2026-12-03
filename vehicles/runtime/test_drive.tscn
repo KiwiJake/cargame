@@ -1,0 +1,7 @@
+[gd_scene format=3 uid="uid://bmo0h2meenf0e"]
+
+[ext_resource type="Script" uid="uid://ydgtxjwhyq3i" path="res://vehicles/runtime/test_drive.gd" id="1"]
+
+[node name="CarTestDrive" type="Node3D" unique_id=153611112]
+script = ExtResource("1")
+car_dir = "res://vehicles/imported/wdts_nissan_silvia_s13"
