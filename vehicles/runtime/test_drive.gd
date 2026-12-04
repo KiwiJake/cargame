@@ -26,7 +26,8 @@ func _ready() -> void:
 	layer.add_child(_info)
 	add_child(layer)
 
-	if car_dir == "":
+	# The car named in the scene may have been deleted since: then use another.
+	if car_dir == "" or not FileAccess.file_exists(car_dir.path_join("car_data.json")):
 		car_dir = _first_car()
 	if car_dir == "":
 		_info.text = "No imported car found in " + CARS

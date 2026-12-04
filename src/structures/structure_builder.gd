@@ -20,6 +20,19 @@ const MAX_CUTS := 32
 const CONCRETE := Color(0.62, 0.61, 0.58, 0.0)
 ## Steepest slope believed for an end that joins no loaded road.
 const MAX_GRADE := 0.1
+## Room wanted under a bridge that crosses a road, and the least that is accepted.
+## A bridge that cannot get the least is laid level with the road instead, so that
+## nothing ever hangs across a lane.
+const CLEARANCE := 4.8
+const LEAST_CLEARANCE := 4.2
+## Slope of the ramps up to such a bridge, and the steepest they may become.
+const RAMP_GRADE := 0.08
+const STEEPEST_RAMP := 0.14
+## Ramps start up to this far from the road being crossed.
+const APPROACH := 75.0
+## Gaps under a deck lower than this are filled in with concrete.
+const FILL_BELOW := 3.2
+const LINE_BUCKET := 50.0
 
 ## Road triangles on decks and tunnel floors, with collision.
 var road := PackedVector3Array()
@@ -37,6 +50,8 @@ var lining_uvs := PackedVector2Array()
 var tunnels: Array = []
 var bridge_pieces := 0
 var _ground_lines: Array = []  # [a, b, half] of ordinary roads.
+## Lines a bridge must clear: [a, b, height at a, height at b]. NAN means ground height.
+var _under: Dictionary = {}  # Vector2i -> Array of such lines
 
 
 static func is_bridge(tags: Dictionary) -> bool:
@@ -59,6 +74,184 @@ static func split(roads: Array) -> Array:
 	return [ordinary, special]
 
 
+## The mapped bridge is often only the span itself, with the slopes up to it left to
+## the ground, which the elevation data is too coarse to show. For a bridge that crosses
+## a road, this turns the nearby stretch of the joining roads into ramps of the bridge.
+## Ramps stop at the first junction. Returns [ordinary, special] like split().
+static func add_ramps(ordinary: Array, special: Array, local) -> Array:
+	var roads: Array = ordinary.duplicate()
+	var raised: Array = special.duplicate()
+	var users: Dictionary = {}  # node id -> indices into "roads"
+	var lines: Dictionary = {}  # Vector2i -> [[a, b, id a, id b], ...]
+	for number in roads.size():
+		var ids: PackedInt64Array = roads[number]["node_ids"]
+		var points := _points_of(roads[number], local)
+		if points.size() != ids.size():
+			continue
+		for i in ids.size():
+			if not users.has(ids[i]):
+				users[ids[i]] = []
+			users[ids[i]].append(number)
+		if not Rules.is_surface_road(roads[number]["tags"]):
+			continue
+		for i in range(1, ids.size()):
+			_file(lines, points[i - 1], points[i], [points[i - 1], points[i]])
+	var bridges: Array = []
+	for feature in special:
+		if not is_tunnel(feature["kind"], feature["tags"]):
+			var points := _points_of(feature, local)
+			if points.size() == (feature["node_ids"] as PackedInt64Array).size():
+				bridges.append({"ids": feature["node_ids"], "points": points})
+	var made := 0
+	for chain in _chains(bridges):
+		var crossings := PackedVector2Array()
+		var uses: Dictionary = {}
+		var at: Dictionary = {}
+		for way in chain["ways"]:
+			var ids: PackedInt64Array = way["ids"]
+			var points: PackedVector2Array = way["points"]
+			for i in ids.size():
+				at[ids[i]] = points[i]
+				uses[ids[i]] = int(uses.get(ids[i], 0)) \
+					+ (1 if i == 0 or i == ids.size() - 1 else 2)
+			for i in range(1, ids.size()):
+				for line in _near(lines, points[i - 1], points[i]):
+					var hit = _crossing(points[i - 1], points[i], line[0], line[1])
+					if hit != null:
+						crossings.append(hit)
+		if crossings.is_empty():
+			continue
+		for end in uses:
+			if uses[end] != 1 or not users.has(end):
+				continue
+			var nearest := INF
+			for hit in crossings:
+				nearest = minf(nearest, (at[end] as Vector2).distance_to(hit))
+			var wanted := APPROACH - nearest
+			var node: int = end
+			# Follow the joining road away from the bridge, one way at a time.
+			while wanted > 1.0 and users.get(node, []).size() == 1:
+				var number: int = users[node][0]
+				var road: Dictionary = roads[number]
+				var ids: PackedInt64Array = road["node_ids"]
+				var coords: PackedFloat64Array = road["coords"]
+				if ids.size() < 2 or (ids[0] != node and ids[ids.size() - 1] != node):
+					break
+				var order := range(ids.size())
+				if ids[0] != node:
+					order.reverse()
+				var points := _points_of(road, local)
+				var taken_ids := PackedInt64Array([node])
+				var taken := PackedFloat64Array([coords[order[0] * 2], coords[order[0] * 2 + 1]])
+				var rest_ids := PackedInt64Array()
+				var rest := PackedFloat64Array()
+				var cut := -1  # Place in "order" where the remaining road begins.
+				for k in range(1, order.size()):
+					var from: int = order[k - 1]
+					var to: int = order[k]
+					var length := points[from].distance_to(points[to])
+					if length > wanted + 1.0:
+						# Part of the way along: a new point where the ramp ends.
+						made += 1
+						var fresh: int = -made - absi(hash([node, number])) * 1000
+						var t := wanted / length
+						var lat := lerpf(coords[from * 2], coords[to * 2], t)
+						var lon := lerpf(coords[from * 2 + 1], coords[to * 2 + 1], t)
+						taken_ids.append(fresh)
+						taken.append_array(PackedFloat64Array([lat, lon]))
+						rest_ids.append(fresh)
+						rest.append_array(PackedFloat64Array([lat, lon]))
+						users[fresh] = [number]
+						cut = k
+						wanted = 0.0
+						break
+					taken_ids.append(ids[to])
+					taken.append_array(PackedFloat64Array([coords[to * 2], coords[to * 2 + 1]]))
+					wanted -= length
+					if k < order.size() - 1 and (users[ids[to]].size() > 1 or wanted <= 1.0):
+						rest_ids.append(ids[to])
+						rest.append_array(PackedFloat64Array([coords[to * 2], coords[to * 2 + 1]]))
+						cut = k + 1
+						wanted = 0.0
+						break
+				var ramp: Dictionary = road.duplicate()
+				var tags: Dictionary = (road["tags"] as Dictionary).duplicate()
+				tags["bridge"] = "yes"
+				ramp["tags"] = tags
+				ramp["node_ids"] = taken_ids
+				ramp["coords"] = taken
+				raised.append(ramp)
+				if cut >= 0:
+					for k in range(cut, order.size()):
+						rest_ids.append(ids[order[k]])
+						rest.append_array(PackedFloat64Array(
+							[coords[order[k] * 2], coords[order[k] * 2 + 1]]))
+				var far: int = taken_ids[taken_ids.size() - 1]
+				for id in taken_ids:
+					if users.has(id) and not rest_ids.has(id):
+						users[id].erase(number)
+				var remains: Dictionary = road.duplicate()
+				# Keep the original direction, so that one-way streets stay right.
+				if ids[0] != node and rest_ids.size() > 1:
+					rest_ids.reverse()
+					var turned := PackedFloat64Array()
+					for k in range(rest_ids.size() - 1, -1, -1):
+						turned.append_array(PackedFloat64Array([rest[k * 2], rest[k * 2 + 1]]))
+					rest = turned
+				remains["node_ids"] = rest_ids
+				remains["coords"] = rest
+				roads[number] = remains
+				node = far
+	var kept: Array = roads.filter(func(road: Dictionary) -> bool:
+		return (road["node_ids"] as PackedInt64Array).size() != 0 \
+			or (road["coords"] as PackedFloat64Array).size() != 0)
+	return [kept, raised]
+
+
+static func _points_of(feature: Dictionary, local) -> PackedVector2Array:
+	var coords: PackedFloat64Array = feature["coords"]
+	var points := PackedVector2Array()
+	for i in range(0, coords.size() - 1, 2):
+		var world: Vector3 = local.to_world(coords[i], coords[i + 1])
+		points.append(Vector2(world.x, world.z))
+	return points
+
+
+static func _file(buckets: Dictionary, a: Vector2, b: Vector2, entry: Array) -> void:
+	var low := a.min(b) / LINE_BUCKET
+	var high := a.max(b) / LINE_BUCKET
+	# Only the part of the map near this cell matters.
+	for x in range(maxi(floori(low.x), -40), mini(floori(high.x), 60) + 1):
+		for y in range(maxi(floori(low.y), -40), mini(floori(high.y), 60) + 1):
+			var key := Vector2i(x, y)
+			if not buckets.has(key):
+				buckets[key] = []
+			buckets[key].append(entry)
+
+
+static func _near(buckets: Dictionary, a: Vector2, b: Vector2) -> Array:
+	var low := a.min(b) / LINE_BUCKET
+	var high := a.max(b) / LINE_BUCKET
+	var found: Array = []
+	for x in range(floori(low.x), floori(high.x) + 1):
+		for y in range(floori(low.y), floori(high.y) + 1):
+			found.append_array(buckets.get(Vector2i(x, y), []))
+	return found
+
+
+## Where segment pq passes over segment ab, or null. Meeting at a shared point is a
+## junction, not a crossing.
+static func _crossing(p: Vector2, q: Vector2, a: Vector2, b: Vector2):
+	var hit = Geometry2D.segment_intersects_segment(p, q, a, b)
+	if hit == null:
+		return null
+	var at: Vector2 = hit
+	if (at.distance_to(p) < 0.6 or at.distance_to(q) < 0.6) \
+			and (at.distance_to(a) < 0.6 or at.distance_to(b) < 0.6):
+		return null
+	return at
+
+
 ## "terrain" is the cell's HeightGrid, already levelled for the ordinary roads.
 ## Only pieces centred inside "bounds" are drawn.
 func build(special: Array, ordinary: Array, local, terrain, bounds: Rect2) -> void:
@@ -66,6 +259,7 @@ func build(special: Array, ordinary: Array, local, terrain, bounds: Rect2) -> vo
 		var points: PackedVector2Array = way["points"]
 		for i in range(1, points.size()):
 			_ground_lines.append([points[i - 1], points[i], float(way["width"]) * 0.5])
+			_file(_under, points[i - 1], points[i], [points[i - 1], points[i], NAN, NAN])
 	var touching: Dictionary = {}  # Node ids shared with ordinary roads.
 	for way in ordinary:
 		for id in way["ids"]:
@@ -77,8 +271,20 @@ func build(special: Array, ordinary: Array, local, terrain, bounds: Rect2) -> vo
 				var way := _way_of(feature, local)
 				if way["points"].size() >= 2:
 					ways.append(way)
-		for chain in _chains(ways):
+		var chains := _chains(ways)
+		if not tunnel:
+			# Lowest first, so that a higher bridge can also clear a lower one.
+			chains.sort_custom(func(first: Dictionary, second: Dictionary) -> bool:
+				return _layer(first) < _layer(second))
+		for chain in chains:
 			_build_chain(chain, touching, terrain, bounds, tunnel)
+
+
+static func _layer(chain: Dictionary) -> int:
+	var layer := 1
+	for way in chain["ways"]:
+		layer = maxi(layer, str(way["tags"].get("layer", "1")).to_int())
+	return layer
 
 
 func _way_of(feature: Dictionary, local) -> Dictionary:
@@ -129,6 +335,44 @@ func _build_chain(chain: Dictionary, touching: Dictionary, terrain, bounds: Rect
 	if levels.is_empty():
 		return
 
+	# Cut into short pieces first: each end of a piece is a point with a height.
+	var steps: Array = []  # [key a, key b, p, q]
+	var heights: Dictionary = {}
+	var fixed: Dictionary = {}  # key -> height where the structure meets the ground
+	for way in chain["ways"]:
+		var ids: PackedInt64Array = way["ids"]
+		for i in range(1, ids.size()):
+			var from: Vector2 = way["points"][i - 1]
+			var to: Vector2 = way["points"][i]
+			var length := from.distance_to(to)
+			if length < 0.05:
+				continue
+			var pieces := ceili(length / PIECE)
+			for k in pieces:
+				var t0 := float(k) / pieces
+				var t1 := float(k + 1) / pieces
+				var key_a := [ids[i - 1], ids[i], k] if k > 0 else [ids[i - 1]]
+				var key_b := [ids[i - 1], ids[i], k + 1] if k + 1 < pieces else [ids[i]]
+				var p := from.lerp(to, t0)
+				var q := from.lerp(to, t1)
+				heights[key_a] = lerpf(levels[ids[i - 1]], levels[ids[i]], t0)
+				heights[key_b] = lerpf(levels[ids[i - 1]], levels[ids[i]], t1)
+				if not tunnel:
+					# A deck never dips into the ground.
+					heights[key_a] = maxf(heights[key_a], terrain.height(p))
+					heights[key_b] = maxf(heights[key_b], terrain.height(q))
+				steps.append([key_a, key_b, p, q])
+	if not tunnel:
+		for id in positions:
+			if touching.has(id) or uses[id] == 1:
+				fixed[[id]] = levels[id]
+		_clear_roads(steps, heights, fixed, terrain)
+		var layer := _layer(chain)
+		for step_of in steps:
+			# Remembered with its layer, for higher bridges that pass over this one.
+			_file(_under, step_of[2], step_of[3], [step_of[2], step_of[3],
+				heights[step_of[0]], heights[step_of[1]], layer])
+
 	var along := 0.0
 	var since_pier := 0.0
 	for way in chain["ways"]:
@@ -146,12 +390,10 @@ func _build_chain(chain: Dictionary, touching: Dictionary, terrain, bounds: Rect
 				var t1 := float(k + 1) / pieces
 				var p := from.lerp(to, t0)
 				var q := from.lerp(to, t1)
-				var a := Vector3(p.x, lerpf(levels[ids[i - 1]], levels[ids[i]], t0), p.y)
-				var b := Vector3(q.x, lerpf(levels[ids[i - 1]], levels[ids[i]], t1), q.y)
-				if not tunnel:
-					# A deck never dips into the ground.
-					a.y = maxf(a.y, terrain.height(p))
-					b.y = maxf(b.y, terrain.height(q))
+				var key_a := [ids[i - 1], ids[i], k] if k > 0 else [ids[i - 1]]
+				var key_b := [ids[i - 1], ids[i], k + 1] if k + 1 < pieces else [ids[i]]
+				var a := Vector3(p.x, heights[key_a], p.y)
+				var b := Vector3(q.x, heights[key_b], q.y)
 				var step := length / pieces
 				var middle := (p + q) * 0.5
 				var owned := bounds.has_point(middle)
@@ -179,6 +421,72 @@ func _build_chain(chain: Dictionary, touching: Dictionary, terrain, bounds: Rect
 				if touching.has(id) and bounds.has_point(at):
 					var inner: Vector2 = way["points"][1 if end == 0 else end - 1]
 					_portal(Vector3(at.x, levels[id], at.y), (inner - at).normalized(), half)
+
+
+## Raises a bridge so that roads fit under it, with ramps down to its ends. Where
+## that is not possible the deck is laid level with the road, like a junction.
+func _clear_roads(steps: Array, heights: Dictionary, fixed: Dictionary, terrain) -> void:
+	var found: Array = []  # [step number, share along it, height of what is underneath]
+	for number in steps.size():
+		var p: Vector2 = steps[number][2]
+		var q: Vector2 = steps[number][3]
+		for line in _near(_under, p, q):
+			var hit = _crossing(p, q, line[0], line[1])
+			if hit == null:
+				continue
+			var at: Vector2 = hit
+			var below: float = terrain.road_height(at)
+			if line.size() > 4:
+				var run: float = (line[0] as Vector2).distance_to(line[1])
+				below = lerpf(line[2], line[3],
+					(line[0] as Vector2).distance_to(at) / maxf(run, 0.01))
+			found.append([number, p.distance_to(at) / maxf(p.distance_to(q), 0.01), below])
+	if found.is_empty():
+		return
+	var level: Dictionary = {}  # Places in "found" that are laid flat.
+	var base: Dictionary = heights.duplicate()
+	for attempt in 5:
+		var want: Dictionary = {}
+		var cap: Dictionary = fixed.duplicate()
+		for n in found.size():
+			var step_of: Array = steps[found[n][0]]
+			for key in [step_of[0], step_of[1]]:
+				if level.has(n):
+					cap[key] = minf(cap.get(key, INF), found[n][2])
+				else:
+					var need: float = found[n][2] + DECK_THICKNESS + CLEARANCE
+					want[key] = maxf(want.get(key, -INF), need)
+		# Spread both limits along the bridge, as slopes.
+		var changed := true
+		var rounds := 0
+		while changed and rounds < 200:
+			changed = false
+			rounds += 1
+			for n in steps.size():
+				var step_of: Array = steps[n if rounds % 2 == 1 else steps.size() - 1 - n]
+				var run: float = (step_of[2] as Vector2).distance_to(step_of[3])
+				for pair in [[step_of[0], step_of[1]], [step_of[1], step_of[0]]]:
+					var wanted: float = want.get(pair[0], -INF) - RAMP_GRADE * run
+					if wanted > want.get(pair[1], -INF) + 0.001:
+						want[pair[1]] = wanted
+						changed = true
+					var limit: float = cap.get(pair[0], INF) + STEEPEST_RAMP * run
+					if limit < cap.get(pair[1], INF) - 0.001:
+						cap[pair[1]] = limit
+						changed = true
+		for key in base:
+			heights[key] = minf(maxf(base[key], want.get(key, -INF)), cap.get(key, INF))
+		var flattened := false
+		for n in found.size():
+			if level.has(n):
+				continue
+			var step_of: Array = steps[found[n][0]]
+			var deck: float = lerpf(heights[step_of[0]], heights[step_of[1]], found[n][1])
+			if deck - DECK_THICKNESS - float(found[n][2]) < LEAST_CLEARANCE:
+				level[n] = true
+				flattened = true
+		if not flattened:
+			break
 
 
 ## Heights of a structure's points: fixed where its ends meet the ground, with
@@ -244,6 +552,7 @@ func _deck_piece(a: Vector3, b: Vector3, half: float, terrain) -> void:
 	b += extra
 	road.append_array(_quad_strip(a, b, half + SHOULDER, 0.02))
 	var side := _side(a, b) * (half + SHOULDER)
+	_fill_under(a, b, side, terrain)
 	var down := Vector3(0.0, -DECK_THICKNESS, 0.0)
 	_face([a - side + down, b - side + down, b + side + down, a + side + down], false)
 	for edge in [side, -side]:
@@ -254,6 +563,25 @@ func _deck_piece(a: Vector3, b: Vector3, half: float, terrain) -> void:
 		if not _crosses_road(start, finish, terrain):
 			var top := Vector3(0.0, PARAPET, 0.0)
 			_face([start, finish, finish + top, start + top], true)
+
+
+## Solid sides under the low end of a ramp, so the deck does not seem to hover.
+func _fill_under(a: Vector3, b: Vector3, side: Vector3, terrain) -> void:
+	var middle := Vector2(a.x + b.x, a.z + b.z) * 0.5
+	var rise: float = (a.y + b.y) * 0.5 - terrain.road_height(middle)
+	if rise < 0.7 or rise > FILL_BELOW:
+		return
+	for edge in [side, -side]:
+		var start: Vector3 = a + edge
+		var finish: Vector3 = b + edge
+		if _crosses_road(start, finish, terrain):
+			continue
+		var low_start := Vector3(start.x, minf(terrain.height(Vector2(start.x, start.z)) - 0.3,
+			start.y - DECK_THICKNESS), start.z)
+		var low_finish := Vector3(finish.x, minf(terrain.height(Vector2(finish.x, finish.z)) - 0.3,
+			finish.y - DECK_THICKNESS), finish.z)
+		var down := Vector3(0.0, -DECK_THICKNESS, 0.0)
+		_face([low_start, low_finish, finish + down, start + down], true)
 
 
 ## True if an ordinary road crosses this line at about the same height.

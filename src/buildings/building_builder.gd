@@ -14,6 +14,12 @@ const STOREY := 2.8
 const WINDOW_SPACING := 3.0
 const EAVE := 0.35
 const ROAD_BUCKET := 50.0
+## Height of the opening where a road passes through a building.
+const PASSAGE_HEIGHT := 4.8
+## Flat roofs sit this far below the top of the walls, leaving a parapet.
+const PARAPET_DEPTH := 0.55
+## How often the ground is checked along each wall.
+const GROUND_STEP := 4.0
 const TOWER_HEIGHTS := {"tower": 20.0, "chimney": 30.0, "mast": 30.0,
 	"water_tower": 20.0, "lighthouse": 15.0}
 ## Roofs that rise to the middle: [fraction of the width, fraction of the height].
@@ -51,6 +57,8 @@ var uv2s := PackedVector2Array()
 var solid := PackedVector3Array()
 var count := 0
 var _road_buckets: Dictionary = {}
+## Finished buildings, so that raised parts can be stood on them.
+var _stood: Dictionary = {}  # Vector2i -> [[outline, wall top], ...]
 
 
 ## Call before add(): roads that pass through a building leave an opening.
@@ -70,7 +78,8 @@ func set_roads(ways: Array) -> void:
 					var key := Vector2i(x, y)
 					if not _road_buckets.has(key):
 						_road_buckets[key] = []
-					_road_buckets[key].append([points[i - 1], points[i]])
+					_road_buckets[key].append([points[i - 1], points[i],
+						float(way.get("width", 8.0)) * 0.5])
 
 
 ## Adds one building. "outline" is its footprint on the ground plane and
@@ -132,8 +141,26 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 		var y: float = ground.call(point)
 		low = minf(low, y)
 		high = maxf(high, y)
+	# The ground can dip between two corners: look along the walls as well.
+	var middle := Vector2.ZERO
+	for i in points.size():
+		var a := points[i]
+		var b := points[(i + 1) % points.size()]
+		middle += a / float(points.size())
+		var pieces := ceili(a.distance_to(b) / GROUND_STEP)
+		for k in range(1, pieces):
+			low = minf(low, ground.call(a.lerp(b, float(k) / pieces)))
 	var base := high + start if start > 0.0 else low - 0.3
 	var top := high + wall
+	# A part that starts above the ground must rest on something, or have a road
+	# passing under it. Otherwise its walls are carried down.
+	if start > 0.0 and not _road_under(points):
+		var support := _support_under(points, middle)
+		base = minf(base, support if support > -INF else low - 0.3)
+	var bucket := Vector2i(floori(middle.x / ROAD_BUCKET), floori(middle.y / ROAD_BUCKET))
+	if not _stood.has(bucket):
+		_stood[bucket] = []
+	_stood[bucket].append([points, top])
 
 	var palette: Array = HOUSE_WALLS if house or shed else LARGE_WALLS
 	var wall_color: Color = palette[pick % palette.size()]
@@ -157,9 +184,97 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 		_add_skillion_roof(points, box, top, rise, roof_color, wall_color)
 	elif rise > 0.0:
 		_add_pitched_roof(points, box, top, rise, shape == "hipped", roof_color, wall_color)
+		if house and pick % 5 < 2:
+			_add_chimney(box, top, rise, pick)
 	else:
-		_add_flat_roof(points, top, roof_color)
+		var walled := not part and not shed and top - base > 4.0
+		_add_flat_roof(points, top - (PARAPET_DEPTH if walled else 0.0), roof_color)
+		if walled and area > 150.0:
+			_add_roof_plant(points, box, top - PARAPET_DEPTH, area, pick)
 	count += 1
+
+
+## A brick chimney near one end of the ridge, with a pot on top.
+func _add_chimney(box: Dictionary, top: float, rise: float, pick: int) -> void:
+	var axis: Vector2 = box["axis"]
+	var along: float = maxf(float(box["half_long"]) - float(box["half_short"]), 0.6)
+	var at: Vector2 = box["centre"] + axis * along * (0.6 if pick % 2 == 0 else -0.6)
+	_add_block(at, axis, Vector2(0.6, 0.45), top + rise * 0.4, top + rise + 0.35,
+		Color(0.52, 0.27, 0.20, 0.0))
+	_add_block(at, axis, Vector2(0.26, 0.26), top + rise + 0.35, top + rise + 0.5,
+		Color(0.30, 0.20, 0.17, 0.0))
+
+
+## Lift rooms, vents and air conditioning boxes on a large flat roof.
+func _add_roof_plant(points: PackedVector2Array, box: Dictionary, floor_y: float,
+		area: float, pick: int) -> void:
+	var axis: Vector2 = box["axis"]
+	var random := RandomNumberGenerator.new()
+	random.seed = pick
+	var wanted := clampi(int(area / 140.0), 1, 6)
+	var placed := 0
+	for attempt in 30:
+		if placed >= wanted:
+			break
+		var at: Vector2 = box["centre"] \
+			+ axis * float(box["half_long"]) * random.randf_range(-0.75, 0.75) \
+			+ axis.orthogonal() * float(box["half_short"]) * random.randf_range(-0.65, 0.65)
+		var size := Vector2(random.randf_range(1.0, 2.6), random.randf_range(0.8, 1.8))
+		var fits := true
+		for corner in [Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1)]:
+			var spot: Vector2 = at + axis * (corner.x * (size.x * 0.5 + 0.5)) \
+				+ axis.orthogonal() * (corner.y * (size.y * 0.5 + 0.5))
+			fits = fits and Geometry2D.is_point_in_polygon(spot, points)
+		if not fits:
+			continue
+		var tone := random.randf_range(0.42, 0.68)
+		_add_block(at, axis, size, floor_y, floor_y + random.randf_range(0.8, 1.5),
+			Color(tone, tone, tone * 1.02, 0.0))
+		placed += 1
+
+
+## A plain box standing on a roof. It has no collision.
+func _add_block(at: Vector2, axis: Vector2, size: Vector2, bottom: float, top: float,
+		color: Color) -> void:
+	var along := axis * size.x * 0.5
+	var across := axis.orthogonal() * size.y * 0.5
+	var ring := PackedVector2Array([at - along - across, at + along - across,
+		at + along + across, at - along + across])
+	if _signed_area(ring) < 0.0:
+		ring.reverse()
+	for i in 4:
+		var a := ring[i]
+		var b := ring[(i + 1) % 4]
+		var side := (b - a).normalized()
+		var normal := Vector3(side.y, 0.0, -side.x)
+		var corners := [Vector3(a.x, bottom, a.y), Vector3(b.x, bottom, b.y),
+			Vector3(b.x, top, b.y), Vector3(a.x, top, a.y)]
+		for index in [0, 1, 2, 0, 2, 3]:
+			_vertex(corners[index], normal, color, Vector2.ZERO, Vector2.ZERO)
+	for index in [0, 1, 2, 0, 2, 3]:
+		_vertex(Vector3(ring[index].x, top, ring[index].y), Vector3.UP, color,
+			Vector2.ZERO, Vector2.ZERO)
+
+
+## The highest finished wall top under this outline, or -INF if there is none.
+func _support_under(points: PackedVector2Array, middle: Vector2) -> float:
+	var best := -INF
+	var bucket := Vector2i(floori(middle.x / ROAD_BUCKET), floori(middle.y / ROAD_BUCKET))
+	for x in range(-1, 2):
+		for y in range(-1, 2):
+			for other in _stood.get(bucket + Vector2i(x, y), []):
+				if Geometry2D.is_point_in_polygon(middle, other[0]) \
+						or Geometry2D.is_point_in_polygon(points[0].lerp(middle, 0.1), other[0]):
+					best = maxf(best, other[1])
+	return best
+
+
+## True if a road runs under any wall of this outline.
+func _road_under(points: PackedVector2Array) -> bool:
+	for i in points.size():
+		if not _passages(points[i], points[(i + 1) % points.size()]).is_empty():
+			return true
+	return false
 
 
 ## A colour from the map tags ("#aa8866" or a name), else from the material.
@@ -244,36 +359,73 @@ static func _smallest_box(points: PackedVector2Array) -> Dictionary:
 	return best
 
 
-func _blocked_by_road(a: Vector2, b: Vector2) -> bool:
+## Stretches of the wall from a to b that a road passes through, as [from, to] in
+## metres along it, in order and not overlapping.
+func _passages(a: Vector2, b: Vector2) -> Array:
+	var found: Array = []
+	var length := a.distance_to(b)
+	if length < 0.01:
+		return found
+	var along := (b - a) / length
 	var low := a.min(b) / ROAD_BUCKET
 	var high := a.max(b) / ROAD_BUCKET
 	for x in range(floori(low.x), floori(high.x) + 1):
 		for y in range(floori(low.y), floori(high.y) + 1):
 			for road in _road_buckets.get(Vector2i(x, y), []):
-				if Geometry2D.segment_intersects_segment(a, b, road[0], road[1]) != null:
-					return true
-	return false
+				var hit = Geometry2D.segment_intersects_segment(a, b, road[0], road[1])
+				if hit == null:
+					continue
+				var slant := absf(along.cross(((road[1] as Vector2) - road[0]).normalized()))
+				var reach: float = (float(road[2]) + 0.6) / clampf(slant, 0.35, 1.0)
+				var at := a.distance_to(hit)
+				found.append([maxf(at - reach, 0.0), minf(at + reach, length)])
+	found.sort_custom(func(first: Array, second: Array) -> bool: return first[0] < second[0])
+	var merged: Array = []
+	for span in found:
+		if not merged.is_empty() and span[0] <= merged[-1][1]:
+			merged[-1][1] = maxf(merged[-1][1], span[1])
+		else:
+			merged.append(span)
+	return merged
 
 
 func _add_wall(a: Vector2, b: Vector2, base: float, floor_y: float, top: float,
 		color: Color, can_hit: bool) -> void:
-	if can_hit and _blocked_by_road(a, b):
-		return
 	var length := a.distance_to(b)
+	if length < 0.01:
+		return
 	var along := (b - a) / length
 	var normal := Vector3(along.y, 0.0, -along.x)
 	# Whole windows only, centred along the wall.
 	var usable := floorf(length / WINDOW_SPACING) * WINDOW_SPACING
 	var margin := (length - usable) * 0.5
 	var size := Vector2(usable, top - floor_y)
-	var corners := [Vector3(a.x, base, a.y), Vector3(b.x, base, b.y),
-		Vector3(b.x, top, b.y), Vector3(a.x, top, a.y)]
-	var coords := [Vector2(-margin, base - floor_y), Vector2(length - margin, base - floor_y),
-		Vector2(length - margin, top - floor_y), Vector2(-margin, top - floor_y)]
-	for index in [0, 1, 2, 0, 2, 3]:
-		_vertex(corners[index], normal, color, coords[index], size)
-		if can_hit:
-			solid.append(corners[index])
+	var panels: Array = []  # [from, to, bottom]
+	var done := 0.0
+	var over := floor_y + PASSAGE_HEIGHT
+	for span in (_passages(a, b) if can_hit else []):
+		if span[0] - done > 0.05:
+			panels.append([done, span[0], base])
+		# The wall carries on over the opening, if the building is tall enough.
+		if top - over > 0.3:
+			panels.append([span[0], span[1], maxf(over, base)])
+		done = span[1]
+	if length - done > 0.05:
+		panels.append([done, length, base])
+	for panel in panels:
+		var from: float = panel[0]
+		var to: float = panel[1]
+		var bottom: float = panel[2]
+		var p := a + along * from
+		var q := a + along * to
+		var corners := [Vector3(p.x, bottom, p.y), Vector3(q.x, bottom, q.y),
+			Vector3(q.x, top, q.y), Vector3(p.x, top, p.y)]
+		var coords := [Vector2(from - margin, bottom - floor_y), Vector2(to - margin, bottom - floor_y),
+			Vector2(to - margin, top - floor_y), Vector2(from - margin, top - floor_y)]
+		for index in [0, 1, 2, 0, 2, 3]:
+			_vertex(corners[index], normal, color, coords[index], size)
+			if can_hit:
+				solid.append(corners[index])
 
 
 ## A hip or gable roof: each edge of the eaves rises to a central ridge.

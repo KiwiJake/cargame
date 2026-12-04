@@ -74,6 +74,7 @@ func _build(data) -> Dictionary:
 	var special: Array = []
 	if not terrain.flat:
 		var split: Array = Structures.split(data.roads)
+		split = Structures.add_ramps(split[0], split[1], local)
 		special = split[1]
 		ground_graph = Graph.new()
 		ground_graph.build(split[0], local)
@@ -128,7 +129,11 @@ func _build(data) -> Dictionary:
 		planter.keep_out_of(outline)
 		if feature["tags"].has("building:part"):
 			parts.append(middle)
-	for item in outlines:
+	# Lowest first, so that a raised part finds what it stands on.
+	var from_ground: Array = outlines.duplicate()
+	from_ground.sort_custom(func(first: Array, second: Array) -> bool:
+		return _starts_at(first[2]["tags"]) < _starts_at(second[2]["tags"]))
+	for item in from_ground:
 		var tags: Dictionary = item[2]["tags"]
 		# Each building belongs to the one cell holding its middle. An outline
 		# that is drawn again as separate parts is left to those parts.
@@ -310,6 +315,12 @@ static func _points(feature: Dictionary, local) -> PackedVector2Array:
 		var world: Vector3 = local.to_world(coords[i], coords[i + 1])
 		points.append(Vector2(world.x, world.z))
 	return points
+
+
+## Roughly how high above the ground a building's walls begin.
+static func _starts_at(tags: Dictionary) -> float:
+	var start := str(tags.get("min_height", "")).to_float()
+	return start if start > 0.0 else str(tags.get("building:min_level", "")).to_float() * 3.3
 
 
 static func _has_part(outline: PackedVector2Array, parts: Array) -> bool:

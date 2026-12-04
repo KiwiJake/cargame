@@ -306,7 +306,7 @@ func _test_street_life() -> bool:
 	var off_road := true
 	for car in street.cars:
 		var placed: Transform3D = car[1]
-		off_road = off_road and absf(placed.origin.z - 500.0) > 4.9
+		off_road = off_road and absf(placed.origin.z - 500.0) > 5.5
 	_check(off_road, "no car stands on the road")
 	var found: Dictionary = {}
 	for item in street.items:
@@ -352,10 +352,12 @@ func _test_roads() -> Array[Dictionary]:
 
 func _test_road_rules() -> bool:
 	var rules = load("res://src/roads/road_rules.gd")
-	_check(is_equal_approx(rules.width_for("residential", {}), 8.0), "default road width")
-	_check(is_equal_approx(rules.width_for("residential", {"lanes": "3"}), 9.6), "width from lanes")
+	_check(is_equal_approx(rules.width_for("residential", {}), 9.5), "default road width")
+	_check(is_equal_approx(rules.width_for("residential", {"lanes": "3"}), 11.5), "width from lanes")
 	_check(is_equal_approx(rules.width_for("service", {"width": "5.5 m"}), 5.5), "width from tag")
-	_check(is_equal_approx(rules.width_for("primary", {"oneway": "yes"}), 7.2), "one-way is narrower")
+	_check(is_equal_approx(rules.width_for("primary", {"oneway": "yes"}), 8.45), "one-way is narrower")
+	_check(rules.width_for("residential", {"oneway": "yes", "lanes": "1"}) >= 5.2,
+		"a one-lane street is still wide enough to drive")
 	_check(not rules.is_surface_road({"tunnel": "yes", "layer": "-1"}), "tunnel left out")
 	_check(rules.is_surface_road({"bridge": "yes", "layer": "1"}), "bridge kept")
 	_check(rules.marking_offsets("residential", {}, 8.0) == [0.0], "two-way road has centre line")
@@ -393,7 +395,7 @@ func _test_road_mesh() -> bool:
 	_check(_covered(road, Vector2(4.45, 4.55)), "intersection corner is filled")
 	_check(not _covered(road, Vector2(6, 6)), "no road beyond the corner")
 	_check(_covered(road, Vector2(121.5, -1.5)), "outside of bend is filled")
-	_check(not _covered(road, Vector2(123, -3)), "no road outside the bend")
+	_check(not _covered(road, Vector2(124, -4)), "no road outside the bend")
 	var all_up := true
 	for i in range(0, road.size(), 3):
 		var normal: Vector3 = (road[i + 1] - road[i]).cross(road[i + 2] - road[i])
@@ -403,7 +405,7 @@ func _test_road_mesh() -> bool:
 	for vertex in marks:
 		if absf(vertex.x) < 50.0:
 			nearest = minf(nearest, Vector2(vertex.x, vertex.z).length())
-	_check(nearest > 6.9 and nearest < 7.2, "lane lines stop before intersection: %.2f m" % nearest)
+	_check(nearest > 7.65 and nearest < 7.95, "lane lines stop before intersection: %.2f m" % nearest)
 	return true
 
 
@@ -441,7 +443,7 @@ func _test_road_collision() -> bool:
 	_check(not _ray_down(world, Vector2(900, 40), 2).is_empty(), "ground extends under distant water")
 
 	var spot: Dictionary = world.nearest_road_spot(Vector2(110, 3))
-	_check(not spot.is_empty() and spot["position"].distance_to(Vector2(110, -2)) < 0.01
+	_check(not spot.is_empty() and spot["position"].distance_to(Vector2(110, -2.375)) < 0.01
 		and spot["direction"].distance_to(Vector2(1, 0)) < 0.01,
 		"starting spot is on the left side of the road")
 
@@ -985,11 +987,27 @@ func _test_buildings() -> bool:
 	for vertex in tall.vertices:
 		highest = maxf(highest, vertex.y)
 	_check(absf(highest - 30.0) < 0.1, "the mapped height is used: %.1f m" % highest)
+	var block = builder_script.new()
+	block.add(house, {"building": "office", "height": "12 m", "roof:shape": "flat"}, 9, flat)
+	var roof_y := 0.0
+	for i in block.vertices.size():
+		if block.normals[i].y > 0.9:
+			roof_y = maxf(roof_y, block.vertices[i].y)
+	_check(absf(roof_y - 11.45) < 0.05, "a flat roof has a rim round it: %.2f m" % roof_y)
 	var passage = builder_script.new()
 	passage.set_roads([{"kind": "residential", "tags": {},
 		"points": PackedVector2Array([Vector2(6, -20), Vector2(6, 20)])}])
 	passage.add(house, {"building": "house"}, 7, flat)
-	_check(passage.solid.size() == 12, "a road through a building leaves it open")
+	var open_way := true
+	for vertex in passage.solid:
+		open_way = open_way and absf(vertex.x - 6.0) > 3.9
+	_check(passage.solid.size() == 36 and open_way, "a road through a building leaves it open")
+	var raised = builder_script.new()
+	raised.add(house, {"building:part": "yes", "min_height": "10 m", "height": "15 m"}, 8, flat)
+	var foot := INF
+	for vertex in raised.vertices:
+		foot = minf(foot, vertex.y)
+	_check(foot < 0.0, "a part with nothing under it reaches the ground")
 	var parser = load("res://src/map/osm_json_parser.gd")
 	var text := """{"elements":[{"type":"way","id":9,"tags":{"building":"yes"},"geometry":[
 {"lat":-43.53,"lon":172.63},{"lat":-43.53,"lon":172.6301},{"lat":-43.5301,"lon":172.6301}]}]}"""
@@ -1190,6 +1208,28 @@ func _test_structures() -> bool:
 	for vertex in bridge.vertices:
 		lowest = minf(lowest, vertex.y)
 	_check(lowest < -7.0 and not bridge.solid.is_empty(), "a bridge has piers and side walls")
+
+	# A bridge crossing a road is raised so that the road fits under it.
+	var long_roads := [
+		_road("residential", [1, 2], [Vector2(-100, 0), Vector2(0, 0)]),
+		_road("residential", [2, 3], [Vector2(0, 0), Vector2(60, 0)], {"bridge": "yes"}),
+		_road("residential", [3, 4], [Vector2(60, 0), Vector2(200, 0)]),
+		_road("residential", [5, 6], [Vector2(30, -80), Vector2(30, 80)]),
+	]
+	var apart: Array = script.split(long_roads)
+	apart = script.add_ramps(apart[0], apart[1], FlatFrame.new())
+	_check(apart[1].size() == 3, "ramps are added at both ends of the bridge")
+	var under = graph_script.new()
+	under.build(apart[0], FlatFrame.new())
+	var over = script.new()
+	over.build(apart[1], under.ways, FlatFrame.new(), FakeTerrain.new(),
+		Rect2(-500, -500, 1000, 1000))
+	var lowest_over := INF
+	for vertex in over.road:
+		if absf(vertex.x - 30.0) < 5.0:
+			lowest_over = minf(lowest_over, vertex.y)
+	_check(lowest_over - script.DECK_THICKNESS > 4.0,
+		"a car fits under a bridge: %.1f m" % lowest_over)
 
 	var tunnel = built[1][0]
 	var floor_level: bool = not tunnel.road.is_empty()
