@@ -35,6 +35,9 @@ const SCRIPTS := [
 	"res://src/vegetation/tree_planter.gd", "res://src/vegetation/tree_meshes.gd",
 	"res://src/structures/structure_builder.gd", "res://src/map/auto_downloader.gd",
 	"res://src/imagery/photo_tiles.gd", "res://src/imagery/aerial_photos.gd",
+	"res://src/lamps/lamp_planner.gd", "res://src/lamps/lamp_library.gd",
+	"res://src/fences/fence_planner.gd", "res://src/street/street_planner.gd",
+	"res://src/street/street_library.gd",
 	"res://src/main.gd",
 ]
 const TEMP := "user://selftest"
@@ -95,7 +98,8 @@ func _ready() -> void:
 				_test_road_rules, _test_road_graph, _test_road_mesh, _test_vehicle_logic,
 				_test_cell_grid, _test_cell_store, _test_chunks,
 				_test_import, _test_buildings, _test_terrain, _test_detail, _test_structures,
-				_test_auto_download, _test_aerial_photos, _test_signs, _test_shops]:
+				_test_auto_download, _test_aerial_photos, _test_signs, _test_shops,
+				_test_street_life]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -260,6 +264,57 @@ func _test_renderer() -> bool:
 func _test_main_scene() -> bool:
 	var scene = load("res://scenes/main.tscn")
 	_check(scene != null and scene.can_instantiate(), "main scene loads")
+	return true
+
+
+## Fences, cars, cafe tables and bus stops on a made-up street with twenty houses.
+func _test_street_life() -> bool:
+	var frame := FlatFrame.new()
+	var data = load("res://src/map/map_data.gd").new()
+	# One street running east, 500 m down the cell.
+	data.roads.append(_road("residential", [1, 2], [Vector2(0, 500), Vector2(1000, 500)]))
+	var graph = load("res://src/roads/road_graph.gd").new()
+	graph.build(data.roads, frame)
+	var terrain = load("res://src/terrain/height_grid.gd").new()
+	terrain.setup(null, Callable())
+	var outlines: Array = []
+	for i in 20:
+		var x := 20.0 + i * 45.0
+		var outline := PackedVector2Array([Vector2(x, 515), Vector2(x + 10, 515),
+			Vector2(x + 10, 525), Vector2(x, 525)])
+		outlines.append([outline, Vector2(x + 5, 520), {"id": 100 + i, "tags": {"building": "house"}}])
+	data.stops.append({"id": 5, "lat": 495.0, "lon": 300.0, "tags": {"shelter": "yes"}})
+	data.shops.append({"id": 9, "lat": 520.0, "lon": 700.0, "amenity": "cafe", "shop": "",
+		"seating": "yes"})
+	data.parking.append({"id": 7, "tags": {}, "coords": PackedFloat64Array(
+		[540, 100, 540, 160, 570, 160, 570, 100])})
+	var inside := Rect2(0.0, 0.0, 1000.0, 1000.0)
+
+	var street = load("res://src/street/street_planner.gd").new()
+	street.setup(graph.ways, outlines, terrain, inside)
+	street.plan_stops(data, frame)
+	var fences = load("res://src/fences/fence_planner.gd").new()
+	fences.keep_clear = street.stop_spots
+	fences.plan(graph.ways, outlines, terrain, inside)
+	street.plan_seating(data, frame)
+	street.plan_litter(data, frame)
+	street.plan_driveways(fences.driveways)
+	street.plan_car_parks(data.parking, frame)
+
+	_check(fences.count > 0 and not fences.solid.is_empty(), "fences stand in front of houses")
+	_check(not street.cars.is_empty(), "cars are left in driveways and car parks")
+	var off_road := true
+	for car in street.cars:
+		var placed: Transform3D = car[1]
+		off_road = off_road and absf(placed.origin.z - 500.0) > 4.9
+	_check(off_road, "no car stands on the road")
+	var found: Dictionary = {}
+	for item in street.items:
+		found[item[0]] = true
+	_check(found.has("bus_pole") and found.has("bus_shelter"), "the bus stop has a sign and shelter")
+	_check(found.has("cafe_table") and found.has("cafe_chair"), "the cafe has tables outside")
+	var meshes: Dictionary = load("res://src/street/street_library.gd").load_meshes()
+	_check(not meshes.is_empty(), "street models load")
 	return true
 
 
@@ -1168,7 +1223,7 @@ func _test_auto_download() -> bool:
 		"missing squares are chosen, ahead first: %s" % str(first))
 	var other = load("res://src/streaming/cell_store.gd").new(TEMP + "/auto_cells")
 	other.world_frame = frame
-	other.save_area({"elements": [], "nz_detail": 5}, grid.geo_bounds_of(first, frame), frame)
+	other.save_area({"elements": [], "nz_detail": 6}, grid.geo_bounds_of(first, frame), frame)
 	store.forget(first)
 	var again: Array = script.next_cells(store, x, y, Vector2.RIGHT, {})
 	var repeated := false
@@ -1337,8 +1392,12 @@ func _test_signs() -> bool:
 		"a square saved without traffic signals is downloaded once more")
 	cells.save_area({"elements": [], "nz_detail": 5}, bounds, world)
 	cells.forget([here])
-	_check(cells.has_signals(here) and not auto.needs(cells, here),
-		"a square saved with traffic signals is not downloaded again")
+	_check(cells.has_signals(here) and not cells.has_stops(here) and auto.needs(cells, here),
+		"a square saved without bus stops is downloaded once more")
+	cells.save_area({"elements": [], "nz_detail": 6}, bounds, world)
+	cells.forget([here])
+	_check(cells.has_stops(here) and not auto.needs(cells, here),
+		"a square saved with bus stops is not downloaded again")
 	var model: Variant = load("res://assets/signs/nz_signs.glb")
 	_check(model is PackedScene, "sign models file loads")
 	if model is PackedScene:

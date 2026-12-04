@@ -111,7 +111,7 @@ func status() -> String:
 static func needs(cell_store, cell: Vector2i) -> bool:
 	return cell_store.coverage(cell) != "full" or not cell_store.has_detail(cell) \
 		or not cell_store.has_signs(cell) or not cell_store.has_shops(cell) \
-		or not cell_store.has_signals(cell)
+		or not cell_store.has_signals(cell) or not cell_store.has_stops(cell)
 
 
 ## True if roads or buildings are missing, which the driver can see. Squares lacking only
@@ -258,6 +258,7 @@ func _start_save() -> void:
 	store.has_signs(Vector2i.ZERO)
 	store.has_shops(Vector2i.ZERO)
 	store.has_signals(Vector2i.ZERO)
+	store.has_stops(Vector2i.ZERO)
 	_task = WorkerThreadPool.add_task(
 		_save.bind(reply["body"], reply["bounds"], store.dir, _endpoint_index > 0),
 		false, "Save downloaded map")
@@ -276,7 +277,7 @@ func _save(body: PackedByteArray, bounds: PackedFloat64Array, folder: String,
 		_result = {"error": "The spare map server had nothing for this area."}
 		return
 	# Records which details were asked for, even where there turn out to be none.
-	parsed["root"]["nz_detail"] = 5  # 5: traffic signals were asked for too.
+	parsed["root"]["nz_detail"] = 6  # 6: bus stops and car parks were asked for too.
 	var writer = CellStore.new(folder)
 	writer.world_frame = frame
 	_result = writer.save_area(parsed["root"], bounds, frame)

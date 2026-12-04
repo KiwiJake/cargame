@@ -61,6 +61,8 @@ func query_for(bounds: PackedFloat64Array) -> String:
 		"  node[\"highway\"~\"^(stop|give_way)$\"];",
 		"  node[\"highway\"=\"crossing\"][\"crossing\"~\"^(zebra|uncontrolled|marked|traffic_signals)$\"];",
 		"  node[\"highway\"=\"traffic_signals\"];",
+		"  node[\"highway\"=\"bus_stop\"];",
+		"  way[\"amenity\"=\"parking\"];",
 		"  node[\"highway\"=\"crossing\"][\"crossing_ref\"=\"zebra\"];",
 		"  way[\"natural\"~\"^(wood|scrub|tree_row)$\"];",
 		"  way[\"landuse\"=\"forest\"];",
@@ -197,7 +199,7 @@ func _on_request_completed(result: int, code: int, _headers: PackedStringArray,
 		load_failed.emit(parsed["error"])
 		return
 	# Records which details were asked for, even where there turn out to be none.
-	parsed["root"]["nz_detail"] = 5  # 5: traffic signals were asked for too.
+	parsed["root"]["nz_detail"] = 6  # 6: bus stops and car parks were asked for too.
 	if not whole_region:
 		area_received.emit(parsed["root"], _area)
 		return

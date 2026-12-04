@@ -20,6 +20,8 @@ const Structures = preload("res://src/structures/structure_builder.gd")
 const SIGN_PLANNER := "res://src/signs/sign_planner.gd"
 const SHOP_PLANNER := "res://src/shops/shop_planner.gd"
 const LAMP_PLANNER := "res://src/lamps/lamp_planner.gd"
+const FENCE_PLANNER := "res://src/fences/fence_planner.gd"
+const STREET_PLANNER := "res://src/street/street_planner.gd"
 const SIGNAL_PLANNER := "res://src/signals/signal_planner.gd"
 
 
@@ -202,7 +204,43 @@ func _build(data) -> Dictionary:
 				"colors": lights.colors, "indices": lights.indices, "solid": lights.solid,
 				"spots": lights.spots}
 
-	return {"error": "", "graph": graph, "signals": traffic_lights, "shops": shop_boards, "lamps": street_lamps, "tiles": road_tiles, "streets": streets,
+	# Bus stops come first, so that fences leave room for them.
+	var street = null
+	var street_script = load(STREET_PLANNER)
+	if street_script != null and street_script.can_instantiate():
+		street = street_script.new()
+		street.setup(ground_graph.ways, outlines, terrain, inside)
+		street.plan_stops(data, local)
+
+	# Front fences, with the same safety.
+	var front_fences: Dictionary = {}
+	var driveways: Array = []
+	var fence_script = load(FENCE_PLANNER)
+	if fence_script != null and fence_script.can_instantiate():
+		var fences = fence_script.new()
+		if street != null:
+			fences.keep_clear = street.stop_spots
+		fences.plan(ground_graph.ways, outlines, terrain, inside)
+		if not fences.is_empty():
+			front_fences = {"groups": fences.groups, "solid": fences.solid}
+
+		driveways = fences.driveways
+
+	# Cafe seating and parked cars.
+	var street_life: Dictionary = {}
+	if street != null:
+		street.plan_seating(data, local)
+		street.plan_litter(data, local)
+		street.plan_driveways(driveways)
+		street.plan_car_parks(data.parking, local)
+		if not street.pads.is_empty():
+			road_tiles.append({"road": terrain.drape(street.pads, true),
+				"marks": terrain.drape(street.lines, true), "path": PackedVector3Array()})
+		if not street.is_empty():
+			street_life = {"cars": street.cars, "items": street.items, "blocks": street.blocks,
+				"labels": street.labels}
+
+	return {"error": "", "street": street_life, "fences": front_fences, "graph": graph, "signals": traffic_lights, "shops": shop_boards, "lamps": street_lamps, "tiles": road_tiles, "streets": streets,
 		"signs": planned_signs, "sign_walls": sign_walls,
 		"water": _water(data, local, inside, terrain),
 		"terrain": terrain, "ground": ground,

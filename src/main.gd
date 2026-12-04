@@ -208,6 +208,8 @@ func _process(delta: float) -> void:
 	if _name_timer <= 0.0:
 		_name_timer = 0.25
 		_road_name = _streamer.road_name_near(here)
+		if _car != null:
+			_streamer.car_spot = Vector2(_car.global_position.x, _car.global_position.z)
 		var facing: Vector3 = _facing()
 		var forward := Vector2(facing.x, facing.z).normalized()
 		_map_missing = _auto != null and (
@@ -457,6 +459,7 @@ func _start_driving(near_to: Vector2, heading := Vector2.ZERO) -> void:
 		_streamer.ground_height(spot["position"] + ahead),
 		_streamer.ground_height(spot["position"] - ahead))
 	add_child(_car)
+	_streamer.clear_for_car(spot["position"])
 	_add_headlights()
 	_add_driver()
 	_car_camera.follow(_car)

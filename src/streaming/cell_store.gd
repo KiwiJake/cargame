@@ -18,6 +18,8 @@ const SIGN_FILE := "detail3.cfg"
 const SHOP_FILE := "detail4.cfg"
 ## Lists the cells saved with traffic signal points.
 const SIGNAL_FILE := "detail5.cfg"
+## Lists the cells saved with bus stops and car parks.
+const STOP_FILE := "detail6.cfg"
 
 var dir: String
 ## The WorldFrame, needed to test cells against imported areas.
@@ -29,6 +31,7 @@ var _detail: ConfigFile  # Read when first needed.
 var _sign_list: ConfigFile  # Read when first needed.
 var _shop_list: ConfigFile  # Read when first needed.
 var _signal_list: ConfigFile
+var _stop_list: ConfigFile
 
 
 func _init(folder := DEFAULT_DIR) -> void:
@@ -105,6 +108,18 @@ func _signal_cells() -> ConfigFile:
 	return _signal_list
 
 
+## False for cells saved before bus stops and car parks: they are downloaded once more.
+func has_stops(cell: Vector2i) -> bool:
+	return _stop_cells().has_section_key("cells", "%d_%d" % [cell.x, cell.y])
+
+
+func _stop_cells() -> ConfigFile:
+	if _stop_list == null:
+		_stop_list = ConfigFile.new()
+		_stop_list.load(dir + "/" + STOP_FILE)  # Absent on first use.
+	return _stop_list
+
+
 func file_of(cell: Vector2i) -> String:
 	return path_of(cell, _file_level(cell))
 
@@ -128,6 +143,7 @@ func forget(cells: Array) -> void:
 	_sign_list = null
 	_shop_list = null
 	_signal_list = null
+	_stop_list = null
 
 
 ## Saves a complete cell, replacing any incomplete copy.
@@ -233,6 +249,7 @@ func save_area(root: Dictionary, bounds: PackedFloat64Array, frame) -> Dictionar
 	var with_signs := int(root.get("nz_detail", 0)) >= 3
 	var with_shops := int(root.get("nz_detail", 0)) >= 4
 	var with_signals := int(root.get("nz_detail", 0)) >= 5
+	var with_stops := int(root.get("nz_detail", 0)) >= 6
 
 	# The range of cells touching the area.
 	var low := Vector2i.ZERO
@@ -264,6 +281,8 @@ func save_area(root: Dictionary, bounds: PackedFloat64Array, frame) -> Dictionar
 				continue
 			if not with_signals and has_signals(cell):
 				continue
+			if not with_stops and has_stops(cell):
+				continue
 			var inside: Array = []
 			for item in boxes:
 				if item[3] >= need[0] and item[1] <= need[2] \
@@ -290,6 +309,8 @@ func save_area(root: Dictionary, bounds: PackedFloat64Array, frame) -> Dictionar
 				_shop_cells().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
 			if full and with_signals:
 				_signal_cells().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
+			if full and with_stops:
+				_stop_cells().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
 	if detailed and _detail_list().save(dir + "/" + DETAIL_FILE) != OK:
 		return {"cells": written, "error": "Could not save the map to disk."}
 	if with_signs and _sign_cells().save(dir + "/" + SIGN_FILE) != OK:
@@ -297,6 +318,8 @@ func save_area(root: Dictionary, bounds: PackedFloat64Array, frame) -> Dictionar
 	if with_shops and _shop_cells().save(dir + "/" + SHOP_FILE) != OK:
 		return {"cells": written, "error": "Could not save the map to disk."}
 	if with_signals and _signal_cells().save(dir + "/" + SIGNAL_FILE) != OK:
+		return {"cells": written, "error": "Could not save the map to disk."}
+	if with_stops and _stop_cells().save(dir + "/" + STOP_FILE) != OK:
 		return {"cells": written, "error": "Could not save the map to disk."}
 	return {"cells": written, "error": ""}
 

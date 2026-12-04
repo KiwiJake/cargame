@@ -42,6 +42,8 @@ signal ground_moved(amount: float)
 ## While true no new background build starts (map files are being saved).
 var hold := false
 var _focus := Vector2.ZERO  # The car's ground position at the last update.
+## Where the player's own car is, so that no parked car appears on top of it.
+var car_spot := Vector2.INF
 var _far_old := false  # New elevation data: rebuild the distant landscape.
 
 var frame
@@ -270,12 +272,28 @@ func _build_cells(pos: Vector2, wanted: Array[Vector2i]) -> void:
 			# can be urgent.
 			var urgent: bool = not replacement \
 				and Grid.distance_to(cell, grid[0], grid[1]) < URGENT
+			_tell_car(chunk)
 			while not chunk.is_complete() and (urgent or _work_time < FRAME_BUDGET):
 				var began := Time.get_ticks_usec()
 				chunk.attach(1)
 				_work_time += Time.get_ticks_usec() - began
 		if replacement and chunk.is_complete():
 			_swap(cell)
+
+
+## Call when the player's car is put down somewhere.
+func clear_for_car(spot: Vector2) -> void:
+	car_spot = spot
+	for cell in chunks:
+		_tell_car(chunks[cell])
+		chunks[cell].clear_parked(chunks[cell].car_spot)
+	for cell in _pending:
+		_tell_car(_pending[cell])
+		_pending[cell].clear_parked(_pending[cell].car_spot)
+
+
+func _tell_car(chunk) -> void:
+	chunk.car_spot = car_spot - Vector2(chunk.position.x, chunk.position.z)
 
 
 ## Loads every cell within "radius" at once. Used before placing the car.
@@ -326,6 +344,7 @@ func shift_if_needed(pos: Vector3) -> Vector3:
 	var started := Time.get_ticks_usec()
 	var delta := Vector3(snappedf(pos.x, SHIFT_STEP), 0.0, snappedf(pos.z, SHIFT_STEP))
 	_focus -= Vector2(delta.x, delta.z)
+	car_spot -= Vector2(delta.x, delta.z)
 	offset_x += delta.x
 	offset_z += delta.z
 	for cell in chunks:
@@ -468,6 +487,7 @@ func _add_chunk(cell: Vector2i, result: Dictionary) -> void:
 	var chunk = RoadChunk.new()
 	chunk.setup(cell, result, _materials)
 	chunk.position = chunk_position(cell)
+	_tell_car(chunk)
 	if replacing:
 		chunk.hold_back()
 		_pending[cell] = chunk
@@ -587,6 +607,17 @@ func _create_ground() -> void:
 			var lamp_material := ShaderMaterial.new()
 			lamp_material.shader = lamp_shader
 			_materials[lamp_part[0]] = lamp_material
+	# Parked cars, cafe furniture and bus stops, loaded with load() in the same way.
+	var street_library = load("res://src/street/street_library.gd")
+	load("res://src/street/street_planner.gd")  # Ready before the worker thread needs it.
+	if street_library != null and street_library.can_instantiate():
+		_materials["street"] = street_library.load_meshes()
+	# Front fences, loaded with load() so a fault only removes them.
+	var fence_shader = load("res://src/fences/fence.gdshader")
+	if fence_shader != null:
+		var fence_material := ShaderMaterial.new()
+		fence_material.shader = fence_shader
+		_materials["fences"] = fence_material
 	# Rivers and lakes: moving ripples that mirror the sky. Loaded with load(), so that a fault in
 	# the water shader leaves the plain flat water in place.
 	var water_shader = load("res://src/environment/water.gdshader")
@@ -676,7 +707,7 @@ func _push_sky() -> void:
 	for part in _materials:
 		if str(part).begins_with("lens_"):
 			_materials[part].set_shader_parameter("night", night)
-	for part in ["asphalt", "paint", "path"]:
+	for part in ["asphalt", "paint", "path", "fences"]:
 		if _materials.has(part) and _materials[part] is ShaderMaterial:
 			_materials[part].set_shader_parameter("wet", wet)
 

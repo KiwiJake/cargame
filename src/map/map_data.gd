@@ -20,5 +20,9 @@ var signs: Array[Dictionary] = []
 ## Named shops, cafes, fuel stations and similar places: { "id", "kind" (food, fuel, shop,
 ## service or lodging), "text" (the name), "lat", "lon" }. Ways are reduced to a middle point.
 var shops: Array[Dictionary] = []
+## Mapped bus stops: { "id", "lat", "lon", "tags" }.
+var stops: Array[Dictionary] = []
+## Outlines of open-air car parks: { "id", "coords", "tags" }.
+var parking: Array[Dictionary] = []
 var attribution := ""
 var source_timestamp := ""

@@ -37,6 +37,11 @@ var _signs: Array = []  # Street signs still to be added (see src/signs/sign_pla
 var _sign_walls := PackedVector3Array()
 var _lamps: Dictionary = {}  # Street lamps from the planner, until they are added.
 var _lights: Dictionary = {}  # Traffic lights from the planner, until they are added.
+var _fences: Dictionary = {}  # Front fences from the planner, until they are added.
+var _street_life: Dictionary = {}  # Parked cars, cafe seating and bus stops, until added.
+var _parked: Array = []  # [MultiMesh, index, CollisionShape3D or null, Vector2 position]
+## Where the player's car is, from this cell's corner: no parked car appears on top of it.
+var car_spot := Vector2.INF
 var _shops: Dictionary = {}  # Shop boards from the planner, until they are added.
 var _blades: Array = []  # Street name blades: { pos, yaw, text, labels } for the lettering.
 
@@ -67,6 +72,8 @@ func setup(cell_id: Vector2i, result: Dictionary, shared_materials: Dictionary) 
 	_signs = result.get("signs", [])
 	_shops = result.get("shops", {})
 	_lamps = result.get("lamps", {})
+	_fences = result.get("fences", {})
+	_street_life = result.get("street", {})
 	_lights = result.get("signals", {})
 	_sign_walls = result.get("sign_walls", PackedVector3Array())
 	_result = result
@@ -94,7 +101,8 @@ func attach(budget: int) -> int:
 func is_complete() -> bool:
 	return _ground.is_empty() and _solid.is_empty() and _result.is_empty() \
 		and _buildings.is_empty() and _trees.is_empty() and _water.is_empty() \
-		and _signs.is_empty() and _shops.is_empty() and _lamps.is_empty() and _lights.is_empty() and _next >= _tiles.size()
+		and _signs.is_empty() and _shops.is_empty() and _lamps.is_empty() and _lights.is_empty() \
+		and _fences.is_empty() and _street_life.is_empty() and _next >= _tiles.size()
 
 
 ## Hides the cell and leaves it without collision until show_now(). Call before
@@ -156,6 +164,14 @@ func _add_next_piece() -> bool:
 		part = "traffic lights"
 		_add_lights()
 		_lights = {}
+	elif not _fences.is_empty():
+		part = "fences"
+		_add_fences()
+		_fences = {}
+	elif not _street_life.is_empty():
+		part = "parked cars and street furniture"
+		_add_street_life()
+		_street_life = {}
 	elif not _water.is_empty():
 		part = "water"
 		_add_water(_water)
@@ -351,6 +367,115 @@ func _add_lamps() -> void:
 	var poles: PackedVector3Array = _lamps["solid"]
 	for start in range(0, poles.size(), PIECE):
 		_solid.append([poles.slice(start, start + PIECE), LAYER_BUILDING, "building"])
+
+
+## Parked cars, cafe seating and bus stops: one MultiMesh for each model in each
+## 128 m square, and one body holding all their collision boxes.
+func _add_street_life() -> void:
+	var meshes: Dictionary = materials.get("street", {})
+	if meshes.is_empty():
+		return
+	var body := StaticBody3D.new()
+	body.collision_layer = 0 if _held else LAYER_BUILDING
+	body.collision_mask = 0
+	body.set_meta("surface", "building")
+	body.set_meta("layer", LAYER_BUILDING)
+	for block in _street_life["blocks"]:
+		_add_box_shape(body, block[0], block[1])
+	var groups: Dictionary = {}  # [model, is a car, square] -> Array of [Transform3D, Color]
+	var cars: Array = _street_life["cars"]
+	var items: Array = _street_life["items"]
+	for index in cars.size() + items.size():
+		var is_car := index < cars.size()
+		var item: Array = cars[index] if is_car else items[index - cars.size()]
+		var origin: Vector3 = item[1].origin
+		var key := [item[0], is_car, floori(origin.x / 128.0), floori(origin.z / 128.0)]
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(item)
+	for key in groups:
+		var members: Array = groups[key]
+		var is_car: bool = key[1]
+		var many := MultiMesh.new()
+		many.transform_format = MultiMesh.TRANSFORM_3D
+		many.use_colors = true
+		many.mesh = meshes[key[0]]
+		many.instance_count = members.size()
+		for i in members.size():
+			var placed: Transform3D = members[i][1]
+			many.set_instance_transform(i, placed)
+			many.set_instance_color(i, members[i][2])
+			if is_car:
+				var size: Vector3 = _car_size(many.mesh)
+				var shape := _add_box_shape(body,
+					placed.translated_local(Vector3(0.0, size.y * 0.5, 0.0)), size)
+				_parked.append([many, i, shape, Vector2(placed.origin.x, placed.origin.z)])
+			elif key[0] == "car_door":
+				# An open door goes when its car does.
+				_parked.append([many, i, null, Vector2(placed.origin.x, placed.origin.z)])
+		var instance := MultiMeshInstance3D.new()
+		instance.multimesh = many
+		instance.visibility_range_end = 380.0 if is_car else 200.0
+		add_child(instance)
+	add_child(body)
+	for label in _street_life["labels"]:
+		label["labels"] = []
+		_blades.append(label)
+	clear_parked(car_spot)
+
+
+func _car_size(mesh: Mesh) -> Vector3:
+	var box := mesh.get_aabb()
+	# Without the mirrors, and with the wheels included.
+	return Vector3(box.size.x - 0.3, box.end.y, box.size.z)
+
+
+func _add_box_shape(body: StaticBody3D, placed: Transform3D, size: Vector3) -> CollisionShape3D:
+	var box := BoxShape3D.new()
+	box.size = size
+	var shape := CollisionShape3D.new()
+	shape.shape = box
+	shape.transform = placed
+	body.add_child(shape)
+	return shape
+
+
+## Takes away any parked car that would overlap the player's car at "spot".
+func clear_parked(spot: Vector2) -> void:
+	for record in _parked:
+		var where: Vector2 = record[3]
+		if where.distance_to(spot) < 6.0:
+			var many: MultiMesh = record[0]
+			many.set_instance_transform(record[1], Transform3D(Basis.from_scale(Vector3.ZERO),
+				Vector3(where.x, -100.0, where.y)))
+			var shape: CollisionShape3D = record[2]
+			if shape != null:
+				shape.disabled = true
+
+
+## Front fences: one mesh for each group square, hidden when far away.
+func _add_fences() -> void:
+	var material = materials.get("fences")
+	if material != null:
+		for key in _fences["groups"]:
+			var group: Dictionary = _fences["groups"][key]
+			var arrays := []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = group["vertices"]
+			arrays[Mesh.ARRAY_NORMAL] = group["normals"]
+			arrays[Mesh.ARRAY_COLOR] = group["colors"]
+			arrays[Mesh.ARRAY_TEX_UV] = group["uvs"]
+			var mesh := ArrayMesh.new()
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			mesh.surface_set_material(0, material)
+			var instance := MeshInstance3D.new()
+			instance.mesh = mesh
+			instance.visibility_range_end = 450.0
+			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(instance)
+		var walls: PackedVector3Array = _fences["solid"]
+		for start in range(0, walls.size(), PIECE):
+			_solid.append([walls.slice(start, start + PIECE), LAYER_BUILDING, "building"])
 
 
 ## Traffic light poles and heads. The lamps change colour in the shader.

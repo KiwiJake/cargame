@@ -230,6 +230,23 @@ are estimates; underground and upper-level service lanes are left out; distant r
 into haze; you always start near Cathedral Square.
 Car tuning is in `src/vehicle/vehicle_spec.gd`.
 
+### A world with no people
+
+Cafes, bars and restaurants may have tables, chairs and umbrellas outside; bus stops have a
+sign and sometimes a shelter; cars are left in driveways and car parks (never on a road),
+some with the driver's door open; there are shopping
+trolleys by supermarkets and some litter. Doors, trolleys and litter are not solid.
+**Real** (OpenStreetMap): where the places, bus stops and car parks are. **Invented:** the cars,
+the furniture, seating at places that do not say, and shelters at stops that do not say.
+Models: `tools/assets/make_street_models.py`. Saved squares are fetched once more, quietly,
+to add bus stops and car parks.
+
+### Front fences
+
+Houses along town streets get a front fence, wall or hedge with a driveway gap. These are
+**invented by the game** (`src/fences/fence_planner.gd`): the downloaded map has no fences, so
+they will not match the real ones. About one house in five is left open. Fences are solid.
+
 ## Manual download (if the button fails)
 
 The public server is sometimes busy.

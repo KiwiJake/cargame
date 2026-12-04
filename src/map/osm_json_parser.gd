@@ -59,7 +59,11 @@ static func _add_node(data, element: Dictionary) -> void:
 	var place := ShopRules.category_of(tags)
 	if place != "":
 		data.shops.append({"id": int(element.get("id", 0)), "kind": place,
-			"text": ShopRules.text_of(tags), "lat": lat, "lon": lon})
+			"text": ShopRules.text_of(tags), "lat": lat, "lon": lon,
+			"amenity": str(tags.get("amenity", "")), "shop": str(tags.get("shop", "")),
+			"seating": str(tags.get("outdoor_seating", ""))})
+	if str(tags.get("highway", "")) == "bus_stop":
+		data.stops.append({"id": int(element.get("id", 0)), "lat": lat, "lon": lon, "tags": tags})
 	if str(tags.get("natural", "")) == "tree":
 		data.trees.append(lat)
 		data.trees.append(lon)
@@ -100,7 +104,17 @@ static func _add_way(data, element: Dictionary) -> void:
 		if south <= north:
 			data.shops.append({"id": int(element.get("id", 0)), "kind": place,
 				"text": ShopRules.text_of(tags), "lat": (south + north) * 0.5,
-				"lon": (west + east) * 0.5})
+				"lon": (west + east) * 0.5, "amenity": str(tags.get("amenity", "")),
+				"shop": str(tags.get("shop", "")), "seating": str(tags.get("outdoor_seating", ""))})
+	if str(tags.get("amenity", "")) == "parking" and not _is_building(tags) \
+			and not str(tags.get("parking", "")) in ["underground", "multi-storey", "rooftop"]:
+		var corners := PackedFloat64Array()
+		for point in geometry:
+			if point is Dictionary and point.has("lat") and point.has("lon"):
+				corners.append(float(point["lat"]))
+				corners.append(float(point["lon"]))
+		if corners.size() >= 8:
+			data.parking.append({"id": int(element.get("id", 0)), "coords": corners, "tags": tags})
 	var highway := str(tags.get("highway", ""))
 	var natural := str(tags.get("natural", ""))
 	var list := ""
