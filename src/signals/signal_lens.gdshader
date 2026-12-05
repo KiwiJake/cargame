@@ -21,7 +21,7 @@ void fragment() {
 	if (kind == 1) { on = step(16.0, t) * (1.0 - step(19.0, t)); }
 	if (kind == 2) { on = 1.0 - step(16.0, t); }
 	if (kind == 3) { on = smoothstep(0.35, 0.7, night); }
-	ALBEDO = pow(hue, vec3(2.2)) * mix(0.10, 0.45, on);
+	ALBEDO = pow(max(hue, vec3(0.0)), vec3(2.2)) * mix(0.10, 0.45, on);
 	EMISSION = hue * on * mix(2.5, 7.0, night);
 	ROUGHNESS = 0.12;
 	SPECULAR = 0.9;

@@ -19,5 +19,5 @@ void fragment() {
 			color = mix(color, vec3(0.62, 0.63, 0.60), 0.45);
 		}
 	}
-	ALBEDO = pow(color, vec3(2.2));
+	ALBEDO = pow(max(color, vec3(0.0)), vec3(2.2));
 }

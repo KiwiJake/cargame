@@ -1,6 +1,7 @@
-// Front fences, painted without textures.
+// Fences, painted without textures.
 // UV = metres along the street and up from the ground; vertex colour = paint, and
-// alpha gives the kind: 0 palings, 1/3 pickets, 2/3 brick or block wall, 1 hedge.
+// alpha gives the kind: 0 palings, 1/4 pickets, 1/2 brick or block wall, 3/4 hedge,
+// 1 tall boundary palings.
 shader_type spatial;
 render_mode cull_disabled, specular_schlick_ggx;
 
@@ -21,7 +22,7 @@ float value_noise(vec2 p) {
 
 void fragment() {
 	vec3 color = COLOR.rgb;
-	int kind = int(floor(COLOR.a * 3.0 + 0.5));
+	int kind = int(floor(COLOR.a * 4.0 + 0.5));
 	// Fine detail fades out far away, so that it does not flicker.
 	float detail = 1.0 - smoothstep(0.03, 0.09, fwidth(UV.x));
 	if (kind == 0) {
@@ -58,6 +59,16 @@ void fragment() {
 		if (UV.y > 0.70) {
 			color = mix(COLOR.rgb, vec3(0.72, 0.70, 0.66), 0.7);
 		}
+	} else if (kind == 4) {
+		// Tall boundary fence: upright boards with shadowed gaps and a capping board.
+		float board = UV.x / 0.15;
+		float edge = smoothstep(0.0, 0.12, fract(board)) * (1.0 - smoothstep(0.88, 1.0, fract(board)));
+		float tone = 0.84 + 0.32 * hash21(vec2(floor(board), 7.0));
+		color *= mix(1.0, tone * mix(0.5, 1.0, edge), detail);
+		color *= 0.88 + 0.24 * value_noise(vec2(UV.x * 20.0, UV.y * 2.0));
+		if (UV.y > 1.72) {
+			color = COLOR.rgb * 1.15;
+		}
 	} else {
 		// Leaves: clumps of light and shade.
 		float leaves = value_noise(vec2(UV.x + UV.y * 0.3, UV.y) * 11.0);
@@ -67,7 +78,7 @@ void fragment() {
 	// Darker where it meets the ground.
 	color *= mix(0.72, 1.0, smoothstep(0.0, 0.35, UV.y));
 	color *= mix(1.0, 0.80, wet);
-	ALBEDO = pow(color, vec3(2.2));
+	ALBEDO = pow(max(color, vec3(0.0)), vec3(2.2));
 	ROUGHNESS = mix(0.92, 0.55, wet);
 	SPECULAR = 0.15;
 }

@@ -97,7 +97,7 @@ void fragment() {
 	// Sand is darker where the water reaches it.
 	color *= 1.0 - 0.3 * smoothstep(0.22, 0.45, sea) * nearby;
 
-	vec3 ground = pow(color, vec3(2.2));
+	vec3 ground = pow(max(color, vec3(0.0)), vec3(2.2));
 	if (photo_amount > 0.0) {
 		vec3 at_photo = vec3(local_position.x, local_position.z, 1.0);
 		vec2 photo_uv = vec2(dot(photo_u, at_photo), dot(photo_v, at_photo));
@@ -119,7 +119,7 @@ void fragment() {
 		float grain = (texture(noise, world_position.xz / 2.0).r - 0.5)
 			+ (texture(noise, world_position.xz / 0.5).r - 0.5) * 0.6;
 		vec3 seen = rgb * (1.0 + grain * 0.16 * close_up);
-		vec3 shaded = pow(seen, vec3(2.2)) * 0.8;
+		vec3 shaded = pow(max(seen, vec3(0.0)), vec3(2.2)) * 0.8;
 		ground = mix(ground, shaded, picture.a * photo_amount);
 	}
 	ROUGHNESS = 0.95;
@@ -157,7 +157,7 @@ void fragment() {
 		water = mix(water, vec3(0.93, 0.95, 0.96), clamp(foam, 0.0, 1.0) * middle);
 		float toward = max(dot(mirrored, normalize(sun_direction)), 0.0);
 		float glint = pow(toward, 300.0) * 2.5 * close + pow(toward, 40.0) * 0.18;
-		vec3 ocean = pow(water, vec3(2.2)) + vec3(1.0, 0.92, 0.75) * glint;
+		vec3 ocean = pow(max(water, vec3(0.0)), vec3(2.2)) + vec3(1.0, 0.92, 0.75) * glint;
 		// The sea lights itself, so sun and shadow do not change its colour.
 		float is_sea = smoothstep(0.45, 0.52, sea);
 		ALBEDO = ground * (1.0 - is_sea);

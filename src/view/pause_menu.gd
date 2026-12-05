@@ -24,6 +24,7 @@ G   weather: clear / overcast / rain
 Hold right mouse   look around (driving)
 F   get out of / into the car
 V   change camera view
+N   GPS: dashboard / large / off
 H   horn
 Q / E   left / right indicator (Z hazards)
 K   headlights: automatic / on / off

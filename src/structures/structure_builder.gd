@@ -259,7 +259,8 @@ func build(special: Array, ordinary: Array, local, terrain, bounds: Rect2) -> vo
 		var points: PackedVector2Array = way["points"]
 		for i in range(1, points.size()):
 			_ground_lines.append([points[i - 1], points[i], float(way["width"]) * 0.5])
-			_file(_under, points[i - 1], points[i], [points[i - 1], points[i], NAN, NAN])
+			_file(_under, points[i - 1], points[i],
+				[points[i - 1], points[i], float(way["width"]) * 0.5, NAN])
 	var touching: Dictionary = {}  # Node ids shared with ordinary roads.
 	for way in ordinary:
 		for id in way["ids"]:
@@ -336,7 +337,7 @@ func _build_chain(chain: Dictionary, touching: Dictionary, terrain, bounds: Rect
 		return
 
 	# Cut into short pieces first: each end of a piece is a point with a height.
-	var steps: Array = []  # [key a, key b, p, q]
+	var steps: Array = []  # [key a, key b, p, q, half deck width]
 	var heights: Dictionary = {}
 	var fixed: Dictionary = {}  # key -> height where the structure meets the ground
 	for way in chain["ways"]:
@@ -361,12 +362,17 @@ func _build_chain(chain: Dictionary, touching: Dictionary, terrain, bounds: Rect
 					# A deck never dips into the ground.
 					heights[key_a] = maxf(heights[key_a], terrain.height(p))
 					heights[key_b] = maxf(heights[key_b], terrain.height(q))
-				steps.append([key_a, key_b, p, q])
+				steps.append([key_a, key_b, p, q, float(way["half"]) + SHOULDER])
 	if not tunnel:
 		for id in positions:
 			if touching.has(id) or uses[id] == 1:
 				fixed[[id]] = levels[id]
+		var joins := PackedVector2Array()  # Where the structure meets ordinary ground.
+		for id in positions:
+			if fixed.has([id]):
+				joins.append(positions[id])
 		_clear_roads(steps, heights, fixed, terrain)
+		_clear_beside(steps, heights, fixed, joins, terrain)
 		var layer := _layer(chain)
 		for step_of in steps:
 			# Remembered with its layer, for higher bridges that pass over this one.
@@ -425,8 +431,10 @@ func _build_chain(chain: Dictionary, touching: Dictionary, terrain, bounds: Rect
 
 ## Raises a bridge so that roads fit under it, with ramps down to its ends. Where
 ## that is not possible the deck is laid level with the road, like a junction.
-func _clear_roads(steps: Array, heights: Dictionary, fixed: Dictionary, terrain) -> void:
-	var found: Array = []  # [step number, share along it, height of what is underneath]
+func _clear_roads(steps: Array, heights: Dictionary, fixed: Dictionary, terrain,
+		beside: Array = []) -> void:
+	# [step number, share along it, height of what is underneath]
+	var found: Array = beside.duplicate()
 	for number in steps.size():
 		var p: Vector2 = steps[number][2]
 		var q: Vector2 = steps[number][3]
@@ -445,7 +453,7 @@ func _clear_roads(steps: Array, heights: Dictionary, fixed: Dictionary, terrain)
 		return
 	var level: Dictionary = {}  # Places in "found" that are laid flat.
 	var base: Dictionary = heights.duplicate()
-	for attempt in 5:
+	for attempt in 12:
 		var want: Dictionary = {}
 		var cap: Dictionary = fixed.duplicate()
 		for n in found.size():
@@ -487,6 +495,38 @@ func _clear_roads(steps: Array, heights: Dictionary, fixed: Dictionary, terrain)
 				flattened = true
 		if not flattened:
 			break
+
+
+## A deck can also hang over a road it never crosses, running along one edge of it.
+## Those places are treated like crossings: high enough to pass under, or level with it.
+func _clear_beside(steps: Array, heights: Dictionary, fixed: Dictionary,
+		joins: PackedVector2Array, terrain) -> void:
+	var beside: Array = []
+	for number in steps.size():
+		var p: Vector2 = steps[number][2]
+		var q: Vector2 = steps[number][3]
+		var half: float = steps[number][4]
+		for share in [0.1, 0.5, 0.9]:
+			var spot := p.lerp(q, share)
+			var deck: float = lerpf(heights[steps[number][0]], heights[steps[number][1]], share)
+			var margin := Vector2.ONE * 16.0
+			for line in _near(_under, spot - margin, spot + margin):
+				if line.size() > 4:
+					continue  # Another bridge.
+				var closest := Geometry2D.get_closest_point_to_segment(spot, line[0], line[1])
+				var reach: float = half + float(line[2]) - 1.0
+				if spot.distance_to(closest) >= reach:
+					continue
+				# Where the deck leaves the road it joins, the two overlap by design.
+				var joining := false
+				for join in joins:
+					joining = joining or spot.distance_to(join) < reach + 8.0
+				var below: float = terrain.road_height(closest)
+				if joining or deck - below < 0.3 or deck - DECK_THICKNESS - below >= LEAST_CLEARANCE:
+					continue
+				beside.append([number, share, below])
+	if not beside.is_empty():
+		_clear_roads(steps, heights, fixed, terrain, beside)
 
 
 ## Heights of a structure's points: fixed where its ends meet the ground, with
@@ -560,7 +600,7 @@ func _deck_piece(a: Vector3, b: Vector3, half: float, terrain) -> void:
 		var finish: Vector3 = b + edge
 		_face([start + down, finish + down, finish, start], false)
 		# No parapet across a road that meets or passes through at this level.
-		if not _crosses_road(start, finish, terrain):
+		if not _crosses_road(start, finish, terrain) and not _over_road(start, finish, terrain):
 			var top := Vector3(0.0, PARAPET, 0.0)
 			_face([start, finish, finish + top, start + top], true)
 
@@ -574,7 +614,7 @@ func _fill_under(a: Vector3, b: Vector3, side: Vector3, terrain) -> void:
 	for edge in [side, -side]:
 		var start: Vector3 = a + edge
 		var finish: Vector3 = b + edge
-		if _crosses_road(start, finish, terrain):
+		if _crosses_road(start, finish, terrain) or _over_road(start, finish, terrain):
 			continue
 		var low_start := Vector3(start.x, minf(terrain.height(Vector2(start.x, start.z)) - 0.3,
 			start.y - DECK_THICKNESS), start.z)
@@ -582,6 +622,24 @@ func _fill_under(a: Vector3, b: Vector3, side: Vector3, terrain) -> void:
 			finish.y - DECK_THICKNESS), finish.z)
 		var down := Vector3(0.0, -DECK_THICKNESS, 0.0)
 		_face([low_start, low_finish, finish + down, start + down], true)
+
+
+## True if part of this line stands on an ordinary road at about the same height or
+## above it, where a wall would be in the way of traffic.
+func _over_road(a: Vector3, b: Vector3, terrain) -> bool:
+	for share in [0.1, 0.5, 0.9]:
+		var at := a.lerp(b, share)
+		var spot := Vector2(at.x, at.z)
+		var margin := Vector2.ONE * 16.0
+		for line in _near(_under, spot - margin, spot + margin):
+			if line.size() > 4:
+				continue
+			var closest := Geometry2D.get_closest_point_to_segment(spot, line[0], line[1])
+			var rise: float = at.y - float(terrain.road_height(closest))
+			if spot.distance_to(closest) < float(line[2]) - 0.2 and rise > -1.0 \
+					and rise < LEAST_CLEARANCE:
+				return true
+	return false
 
 
 ## True if an ordinary road crosses this line at about the same height.
@@ -602,7 +660,7 @@ func _pier(at: Vector3, half: float, terrain) -> void:
 		return
 	for line in _ground_lines:
 		if point.distance_to(Geometry2D.get_closest_point_to_segment(
-				point, line[0], line[1])) < line[2] + 2.0:
+				point, line[0], line[1])) < line[2] + maxf(half * 0.35, 0.7) + 1.2:
 			return  # Never in the middle of a road underneath.
 	_box(Vector3(at.x, ground - 1.0, at.z), Vector3(at.x, at.y - DECK_THICKNESS, at.z),
 		Vector2.RIGHT, 0.7, maxf(half * 0.35, 0.7))

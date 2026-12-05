@@ -25,7 +25,7 @@ void fragment() {
 	float stain = smoothstep(0.58, 0.70, texture(noise, at / 10.0 + vec2(0.31, 0.77)).r);
 	color *= 1.0 - 0.28 * stain;
 	color *= 1.0 - 0.30 * wet;
-	ALBEDO = pow(color, vec3(2.2));
+	ALBEDO = pow(max(color, vec3(0.0)), vec3(2.2));
 	ROUGHNESS = mix(0.92, 0.35, wet);
 	SPECULAR = mix(0.2, 0.55, wet);
 }

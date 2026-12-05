@@ -41,7 +41,7 @@ void fragment() {
 
 	// Darker patches where the road has been repaired.
 	float patch = smoothstep(0.56, 0.60, texture(noise, at / 25.0 + vec2(0.37, 0.61)).r);
-	color = mix(color, vec3(0.085, 0.085, 0.095) * (0.9 + 0.2 * stones), patch * 0.8);
+	color = mix(color, vec3(0.085, 0.085, 0.095) * (0.9 + 0.2 * stones), patch * 0.35);
 
 	// Cracks follow the contour lines of the noise, in the worn areas only.
 	float line = abs(texture(noise, at / 5.0 + vec2(0.13, 0.29)).r - 0.5);
@@ -50,12 +50,13 @@ void fragment() {
 
 	color *= mix(1.0, texture(detail, at / 5.0).r * 2.0, detail_strength);
 
-	float puddle = smoothstep(0.50, 0.58, texture(noise, at / 12.0 + vec2(0.21, 0.47)).r) * wet;
-	color *= 1.0 - 0.40 * wet - 0.30 * puddle;
-	vec3 lit = pow(color, vec3(2.2));
+	float puddle = smoothstep(0.55, 0.70, texture(noise, at / 12.0 + vec2(0.21, 0.47)).r) * wet;
+	color *= 1.0 - 0.34 * wet - 0.07 * puddle;
+	vec3 lit = pow(max(color, vec3(0.0)), vec3(2.2));
 	vec3 view = normalize(CAMERA_POSITION_WORLD - world_position);
-	float sheen = pow(1.0 - clamp(view.y, 0.0, 1.0), 4.0) * 0.22;
-	ALBEDO = mix(lit, pow(sky_horizon, vec3(2.2)), sheen);
+	// Standing water shows the sky even when looked at fairly steeply.
+	float sheen = pow(1.0 - clamp(view.y, 0.0, 1.0), 4.0) * 0.22 + puddle * 0.10;
+	ALBEDO = mix(lit, pow(max(sky_horizon, vec3(0.0)), vec3(2.2)), sheen);
 	ROUGHNESS = mix(0.88, 0.16, wet * 0.8 + puddle * 0.2) * (1.0 - 0.85 * puddle);
 	SPECULAR = mix(0.25, 0.75, wet);
 }

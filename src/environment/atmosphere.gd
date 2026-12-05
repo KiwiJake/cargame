@@ -83,11 +83,9 @@ func _ready() -> void:
 	environment.adjustment_enabled = true
 	environment.adjustment_contrast = 1.06
 	environment.adjustment_saturation = 1.08
-	# A faint glow round the brightest things: sun on water, shop boards, headlights.
-	environment.glow_enabled = true
-	environment.glow_intensity = 0.5
-	environment.glow_bloom = 0.04
-	environment.glow_hdr_threshold = 2.2  # Only really bright things bloom, not small glints.
+	# No glow: it turned single stray pixels (which anti-aliasing produces now and then)
+	# into big white balls that flashed all over the view.
+	environment.glow_enabled = false
 	var node := WorldEnvironment.new()
 	node.environment = environment
 	add_child(node)

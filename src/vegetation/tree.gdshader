@@ -50,7 +50,7 @@ void fragment() {
 			value_noise(crown * 3.1 + 13.0)) - 0.5;
 		NORMAL = normalize(NORMAL + rough * 1.1 * near);
 	}
-	vec3 albedo = pow(color, vec3(2.2));
+	vec3 albedo = pow(max(color, vec3(0.0)), vec3(2.2));
 	ALBEDO = albedo;
 	ROUGHNESS = 0.85;
 	SPECULAR = 0.15;

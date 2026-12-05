@@ -7,7 +7,7 @@ uniform float night : hint_range(0.0, 1.0) = 0.0;
 
 void fragment() {
 	float away = clamp(length(UV - vec2(0.5)) * 2.0, 0.0, 1.0);
-	float soft = pow(1.0 - away, 2.2);
+	float soft = pow(max(1.0 - away, 0.0), 2.2);
 	ALBEDO = vec3(1.0, 0.78, 0.45) * soft * 0.55 * night;
 	ALPHA = 1.0;
 }

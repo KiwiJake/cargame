@@ -23,6 +23,8 @@ const TerrainDownloader = preload("res://src/terrain/elevation_downloader.gd")
 const RoadWorld = preload("res://src/roads/road_world.gd")
 const AutoDownloader = preload("res://src/map/auto_downloader.gd")
 const AerialPhotos = preload("res://src/imagery/aerial_photos.gd")
+## Optional: the dashboard GPS. The game works without it.
+const GPS_SCRIPT := "res://src/gps/gps_unit.gd"
 
 ## Radius loaded immediately before the car is placed; the rest streams in.
 const START_RADIUS := 600.0
@@ -71,6 +73,8 @@ var _cabin_light: OmniLight3D
 var _car
 var _car_camera
 var _drive_hud
+var _gps  # The GPS on the dashboard.
+var _gps_street := ""
 var _hud
 var _pause
 var _road_name := ""
@@ -219,6 +223,7 @@ func _process(delta: float) -> void:
 	if _on_foot and _walker != null and _near_car():
 		_notify("Press F to get in the car", 0.3)
 	_turn_driver_hands()
+	_update_gps(delta)
 	_update_sound(delta)
 	_travel_step()
 	_save_timer -= delta
@@ -322,6 +327,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_toggle_car()
 	elif event.physical_keycode == KEY_V:
 		_change_view()
+	elif event.physical_keycode == KEY_N and _gps != null:
+		_notify(_gps.cycle(), 2.0)
 	elif event.physical_keycode == KEY_T:
 		_notify(_atmosphere.cycle_speed(), 3.0)
 	elif event.physical_keycode == KEY_Y:
@@ -462,6 +469,7 @@ func _start_driving(near_to: Vector2, heading := Vector2.ZERO) -> void:
 	_streamer.clear_for_car(spot["position"])
 	_add_headlights()
 	_add_driver()
+	_add_gps()
 	_car_camera.follow(_car)
 	_car_camera.set_active(true)
 	_name_timer = 0.0
@@ -487,6 +495,7 @@ func _remove_car() -> void:
 	_car_camera.follow(null)
 	_leave_foot_mode()
 	_car_lights = null
+	_gps = null
 	remove_child(_car)
 	_car.queue_free()
 	_car = null
@@ -504,6 +513,38 @@ func _close_setup() -> void:
 	_hud.set_panel_visible(false)
 	if _on_foot:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## The GPS on the dashboard. A fault in its scripts only removes the GPS.
+func _add_gps() -> void:
+	_gps = null
+	_gps_street = ""
+	var script = load(GPS_SCRIPT)
+	if script == null or not script.can_instantiate():
+		return
+	_gps = script.new()
+	_car.add_child(_gps)
+	_gps.build(_car.spec.eye_position)
+
+
+## Gives the GPS the car's position, a few times a second.
+func _update_gps(delta: float) -> void:
+	if _gps == null or _car == null or _streamer.frame == null or not _gps.due(delta):
+		return
+	var here := Vector2(_car.global_position.x, _car.global_position.z)
+	var nose: Vector3 = -_car.global_basis.z
+	var forward := Vector2(nose.x, nose.z).normalized()
+	var geo: PackedFloat64Array = _streamer.geo_at(here)
+	# Which way north is here, found by asking where two nearby points are on the globe.
+	var east_of: PackedFloat64Array = _streamer.geo_at(here + Vector2(100.0, 0.0))
+	var south_of: PackedFloat64Array = _streamer.geo_at(here + Vector2(0.0, 100.0))
+	var north := Vector2(east_of[0] - geo[0], south_of[0] - geo[0]).normalized()
+	# Keep showing the last street while crossing a verge or a car park.
+	var street: String = _streamer.road_name_near(here)
+	if street != "":
+		_gps_street = street
+	_gps.show_position(_streamer.chunks.values(), here, forward, _car.speed_kmh(),
+		_gps_street, geo, north)
 
 
 ## The person seated at the wheel. Seen only in the outside view (V): from the cockpit

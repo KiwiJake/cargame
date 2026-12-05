@@ -1,11 +1,14 @@
 extends RefCounted
-## Puts front fences along streets, in front of houses. Runs on a worker thread, so
+## Puts fences between neighbouring houses and behind them, and now and then a low
+## hedge or wall along the front. Runs on a worker thread, so
 ## nothing here may touch the scene tree. Positions are Vector2(x, z), or Vector3 with
 ## y up, in metres from the cell's corner, the same as the road code.
 ##
-## These fences are INVENTED: the downloaded map data has no fences. Each house gets a
-## style (or none) picked from its map id, so it looks the same every time. Fences stand
-## just behind the footpath, leave a gap for a driveway, and never cross a road or building.
+## These fences are INVENTED: the downloaded map data has no fences. Choices are picked
+## from map ids, so everything looks the same every time. As on a usual New Zealand
+## street, most front yards are open, with tall wooden fences along the sides from the
+## front of the house backwards, and across the back. No fence crosses a road, a
+## driveway or a building.
 
 const HOUSE_TYPES := ["house", "detached", "semidetached_house", "residential",
 	"bungalow", "cabin", "terrace", "farm"]
@@ -21,6 +24,21 @@ const REACH := 28.0
 const BUCKET := 40.0
 ## Fences are grouped in squares this wide, so that distant ones can be hidden.
 const GROUP := 200.0
+
+## One house in this many has something along the front.
+const FRONT_ONE_IN := 10
+## Metres of back garden behind a house.
+const BACK_YARD := 6.0
+## Side fences reach no farther than this from front to back.
+const DEEPEST := 30.0
+## Houses farther apart than this are not treated as neighbours.
+const NEIGHBOUR_GAP := 28.0
+## Boundary fences: tall palings, dark stained, natural and weathered.
+const BOUNDARY := [
+	[4, 1.80, 0.0, Color(0.17, 0.15, 0.14)],
+	[4, 1.80, 0.0, Color(0.50, 0.37, 0.25)],
+	[4, 1.80, 0.0, Color(0.46, 0.43, 0.39)],
+]
 
 ## Styles: [kind for the shader, height, thickness, colour].
 const STYLES := [
@@ -38,6 +56,9 @@ var groups: Dictionary = {}
 ## Collision triangles.
 var solid := PackedVector3Array()
 var count := 0
+## How many of the pieces are along the front, and how many between houses.
+var front_count := 0
+var boundary_count := 0
 ## Where each driveway gap is: [point on the fence line, direction away from the road].
 var driveways: Array = []
 ## Set before plan(): no fence beside these points (bus stops).
@@ -46,6 +67,10 @@ var _inside := Rect2()
 var _roads: Dictionary = {}  # Vector2i -> [[a, b, half width, way, distance to a], ...]
 var _walls: Dictionary = {}  # Vector2i -> [[a, b], ...]
 var _terrain
+## Houses by [way, side]: {"low", "high" (along the street), "front", "back" (out from
+## its middle), "left", "right" (where its back fence ends), "pick"}.
+var _houses: Dictionary = {}
+var _placed: Dictionary = {}  # Vector2i -> [[middle, direction], ...] of boundary pieces.
 
 
 func is_empty() -> bool:
@@ -58,6 +83,10 @@ func plan(ways: Array, outlines: Array, terrain, inside: Rect2) -> void:
 	groups = {}
 	solid = PackedVector3Array()
 	count = 0
+	front_count = 0
+	boundary_count = 0
+	_houses = {}
+	_placed = {}
 	_roads = {}
 	_walls = {}
 	_terrain = terrain
@@ -91,6 +120,8 @@ func plan(ways: Array, outlines: Array, terrain, inside: Rect2) -> void:
 		var style: int = claims[key][1]
 		if style >= 0:
 			_add_piece(ways[key.x], lines[key.x], float(key.y), key.z, STYLES[style], inside)
+	_add_side_fences(ways, lines)
+	_add_back_fences(ways, lines)
 
 
 func _claim(outline: PackedVector2Array, middle: Vector2, feature: Dictionary,
@@ -131,17 +162,26 @@ func _claim(outline: PackedVector2Array, middle: Vector2, feature: Dictionary,
 	# The house's width along the street. It must stand behind the fence line.
 	var low := INF
 	var high := -INF
+	var front := INF
+	var back := -INF
 	for point in outline:
 		var out: float = (point - start_best).dot(across) * side
 		if out < half + SETBACK + 1.0:
 			return
+		front = minf(front, out)
+		back = maxf(back, out)
 		var along: float = (point - start_best).dot(direction_best)
 		low = minf(low, along)
 		high = maxf(high, along)
 	var pick := absi(hash(int(feature["id"])))
-	# About one house in five has an open front.
+	var group := Vector2i(found, side)
+	if not _houses.has(group):
+		_houses[group] = []
+	_houses[group].append({"low": offset + low, "high": offset + high, "front": front,
+		"back": back, "left": offset + low - 3.0, "right": offset + high + 3.0, "pick": pick})
+	# Most fronts are open. The others get a hedge or a low wall.
 	@warning_ignore("integer_division")
-	var style := -1 if pick % 5 == 0 else (pick / 5) % STYLES.size()
+	var style: int = [3, 4, 5, 6][(pick / 11) % 4] if pick % FRONT_ONE_IN == 0 else -1
 	var from := offset + low - 3.0
 	var to := offset + high + 3.0
 	# A driveway gap beside the house, at one end or the other.
@@ -151,7 +191,7 @@ func _claim(outline: PackedVector2Array, middle: Vector2, feature: Dictionary,
 	var gap_to := gap_from + 3.2
 	var length: float = lines[found][lines[found].size() - 1]
 	var gate_at: float = gap_from + 1.6
-	if style >= 0 and gate_at > 0.0 and gate_at < length:
+	if pick % 5 != 0 and gate_at > 0.0 and gate_at < length:
 		var gate := _beside(ways[found]["points"], lines[found], gate_at, (half + SETBACK) * side)
 		if _inside.has_point(gate) and not _near_road(gate):
 			driveways.append([gate, across * float(side)])
@@ -192,6 +232,98 @@ func _add_piece(way: Dictionary, distances: PackedFloat32Array, side: float, pie
 			return
 	_add_geometry(a, b, from, style)
 	count += 1
+	front_count += 1
+
+
+## Tall fences between neighbours, from the front of the houses to the back.
+func _add_side_fences(ways: Array, lines: Array) -> void:
+	for group in _houses:
+		var houses: Array = _houses[group]
+		houses.sort_custom(func(a, b): return a["low"] < b["low"])
+		var way: Dictionary = ways[group.x]
+		var nearest: float = float(way["width"]) * 0.5 + SETBACK + 1.5
+		for i in houses.size():
+			var a: Dictionary = houses[i]
+			for j in range(i + 1, houses.size()):
+				var b: Dictionary = houses[j]
+				var gap: float = float(b["low"]) - float(a["high"])
+				if gap > NEIGHBOUR_GAP:
+					break
+				# Skip a house at the back of a section, or one overlapping this one.
+				if gap < 0.8 or absf(float(a["front"]) - float(b["front"])) > 14.0:
+					continue
+				var at: float = (float(a["high"]) + float(b["low"])) * 0.5
+				a["right"] = at
+				b["left"] = at
+				var from: float = maxf(maxf(float(a["front"]), float(b["front"])), nearest)
+				var to: float = minf(maxf(float(a["back"]), float(b["back"])) + BACK_YARD,
+					from + DEEPEST)
+				var style: Array = BOUNDARY[(int(a["pick"]) + int(b["pick"])) % BOUNDARY.size()]
+				var points: PackedVector2Array = way["points"]
+				var length: float = lines[group.x][lines[group.x].size() - 1]
+				if at > 0.0 and at < length:
+					var out := from
+					while out < to - 0.5:
+						var next := minf(out + PIECE_LENGTH, to)
+						_add_boundary(_beside(points, lines[group.x], at, out * group.y),
+							_beside(points, lines[group.x], at, next * group.y), out, style)
+						out = next
+				break
+
+
+## A tall fence across the back of each house's section.
+func _add_back_fences(ways: Array, lines: Array) -> void:
+	for group in _houses:
+		var way: Dictionary = ways[group.x]
+		var points: PackedVector2Array = way["points"]
+		var length: float = lines[group.x][lines[group.x].size() - 1]
+		for house in _houses[group]:
+			var out: float = (float(house["back"]) + BACK_YARD) * group.y
+			var style: Array = BOUNDARY[int(house["pick"]) % BOUNDARY.size()]
+			var at: float = maxf(float(house["left"]), 0.0)
+			var end: float = minf(float(house["right"]), length)
+			while at < end - 0.5:
+				var next := minf(at + PIECE_LENGTH, end)
+				_add_boundary(_beside(points, lines[group.x], at, out),
+					_beside(points, lines[group.x], next, out), at, style)
+				at = next
+
+
+func _add_boundary(a: Vector2, b: Vector2, start: float, style: Array) -> void:
+	var middle := (a + b) * 0.5
+	var run := a.distance_to(b)
+	if not _inside.has_point(middle) or run < 0.3 or run > PIECE_LENGTH * 1.6:
+		return
+	for point in [a, middle, b]:
+		if _near_road(point) or _terrain.is_sea(point):
+			return
+	if _crosses_building(a, b):
+		return
+	for spot in keep_clear:
+		if middle.distance_to(spot) < 2.8:
+			return
+	# Leave the invented driveways open, as far back as a parked car reaches.
+	for drive in driveways:
+		var gate: Vector2 = drive[0]
+		var inward: Vector2 = drive[1]
+		var closest := Geometry2D.get_closest_point_to_segment(middle, gate, gate + inward * 6.0)
+		if middle.distance_to(closest) < 1.9:
+			return
+	# Neighbours and back-to-back sections must not build the same fence twice.
+	var direction := (b - a).normalized()
+	var cell := Vector2i(floori(middle.x / 8.0), floori(middle.y / 8.0))
+	for x in range(cell.x - 1, cell.x + 2):
+		for y in range(cell.y - 1, cell.y + 2):
+			for other in _placed.get(Vector2i(x, y), []):
+				if middle.distance_to(other[0]) < 1.8 \
+						and absf(direction.dot(other[1])) > 0.8:
+					return
+	if not _placed.has(cell):
+		_placed[cell] = []
+	_placed[cell].append([middle, direction])
+	_add_geometry(a, b, start, style)
+	count += 1
+	boundary_count += 1
 
 
 ## The point "offset" metres to the side of the road, "at" metres along it.
@@ -227,7 +359,7 @@ func _add_geometry(a: Vector2, b: Vector2, start: float, style: Array) -> void:
 	var height: float = style[1]
 	var thickness: float = style[2]
 	var paint: Color = style[3]
-	paint.a = kind / 3.0
+	paint.a = kind / 4.0
 	var middle := (a + b) * 0.5
 	var group := Vector2i(floori(middle.x / GROUP), floori(middle.y / GROUP))
 	if not groups.has(group):

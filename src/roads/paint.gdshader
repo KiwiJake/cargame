@@ -31,7 +31,7 @@ void fragment() {
 		discard;
 	}
 	vec3 color = mix(vec3(0.70, 0.70, 0.68), vec3(0.90, 0.90, 0.87), chips * 0.5 + (1.0 - wear) * 0.5);
-	ALBEDO = pow(color, vec3(2.2));
+	ALBEDO = pow(max(color, vec3(0.0)), vec3(2.2));
 	ROUGHNESS = mix(0.8, 0.3, wet);
 	SPECULAR = mix(0.3, 0.6, wet);
 }

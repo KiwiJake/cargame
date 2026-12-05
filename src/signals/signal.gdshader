@@ -11,7 +11,7 @@ const float CYCLE = 40.0;
 void fragment() {
 	float kind = COLOR.a;
 	if (kind < 0.1) {
-		ALBEDO = pow(COLOR.rgb, vec3(2.2));
+		ALBEDO = pow(max(COLOR.rgb, vec3(0.0)), vec3(2.2));
 		ROUGHNESS = 0.55;
 		SPECULAR = 0.3;
 	} else {
@@ -23,7 +23,7 @@ void fragment() {
 		float on = red_on;
 		if (kind > 0.45) { hue = vec3(1.0, 0.55, 0.05); on = amber_on; }
 		if (kind > 0.8) { hue = vec3(0.1, 1.0, 0.35); on = green_on; }
-		ALBEDO = pow(hue, vec3(2.2)) * mix(0.12, 0.5, on);
+		ALBEDO = pow(max(hue, vec3(0.0)), vec3(2.2)) * mix(0.12, 0.5, on);
 		EMISSION = hue * on * mix(2.5, 7.0, night);
 		ROUGHNESS = 0.3;
 	}

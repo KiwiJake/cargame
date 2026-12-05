@@ -18,6 +18,10 @@ const ROAD_BUCKET := 50.0
 const PASSAGE_HEIGHT := 4.8
 ## Flat roofs sit this far below the top of the walls, leaving a parapet.
 const PARAPET_DEPTH := 0.55
+## Mapped outlines sometimes overlap, putting two walls in the same place, where they
+## flicker through each other. The later building is pushed out by this much.
+const STAND_OUT := 0.09
+const SAME_PLACE := 0.06
 ## How often the ground is checked along each wall.
 const GROUND_STEP := 4.0
 const TOWER_HEIGHTS := {"tower": 20.0, "chimney": 30.0, "mast": 30.0,
@@ -59,6 +63,7 @@ var count := 0
 var _road_buckets: Dictionary = {}
 ## Finished buildings, so that raised parts can be stood on them.
 var _stood: Dictionary = {}  # Vector2i -> [[outline, wall top], ...]
+var _faces: Dictionary = {}  # Vector2i -> [[a, b, bottom, top, level], ...]
 
 
 ## Call before add(): roads that pass through a building leave an opening.
@@ -168,10 +173,22 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 	# Alpha tells the shader to draw windows.
 	wall_color.a = 0.0 if shed or tower != "" \
 		or kind in ["church", "cathedral", "roof", "stadium"] else 1.0
+	var level := _claim_walls(points, base, top)
+	var drawn := points
+	if level > 0:
+		var grown_out := Geometry2D.offset_polygon(points, STAND_OUT * level,
+			Geometry2D.JOIN_MITER)
+		if grown_out.size() == 1 and grown_out[0].size() >= 3:
+			drawn = grown_out[0]
+			if _signed_area(drawn) < 0.0:
+				drawn.reverse()
 	if top - base > 0.05:
-		for i in points.size():
-			_add_wall(points[i], points[(i + 1) % points.size()], base, high, top,
+		for i in drawn.size():
+			_add_wall(drawn[i], drawn[(i + 1) % drawn.size()], base, high, top,
 				wall_color, start < 4.0)
+	# Roofs at the very same height would flicker too.
+	points = drawn
+	top += 0.04 * level
 
 	@warning_ignore("integer_division")
 	var roof_pick := pick / 11
@@ -192,6 +209,51 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 		if walled and area > 150.0:
 			_add_roof_plant(points, box, top - PARAPET_DEPTH, area, pick)
 	count += 1
+
+
+## How far out this building must stand so that none of its walls lies in the same
+## place as an earlier one: 0 when it overlaps nothing. Its walls are then remembered.
+func _claim_walls(points: PackedVector2Array, bottom: float, top: float) -> int:
+	var level := 0
+	for i in points.size():
+		var a := points[i]
+		var b := points[(i + 1) % points.size()]
+		var length := a.distance_to(b)
+		if length < 0.3:
+			continue
+		var along := (b - a) / length
+		var key := _face_key(along, a)
+		var near: Array = []
+		for x in range(-1, 2):
+			for y in range(-1, 2):
+				near.append_array(_faces.get(key + Vector2i(x, y), []))
+		for other in near:
+			var c: Vector2 = other[0]
+			var d: Vector2 = other[1]
+			if along.dot((d - c).normalized()) < 0.999 or minf(top, other[3]) - maxf(bottom, other[2]) < 0.3:
+				continue
+			if absf(along.cross(c - a)) > SAME_PLACE:
+				continue
+			var from := along.dot(c - a)
+			var to := along.dot(d - a)
+			if minf(to, length) - maxf(from, 0.0) > 0.3:
+				level = maxi(level, mini(int(other[4]) + 1, 5))
+	for i in points.size():
+		var a := points[i]
+		var b := points[(i + 1) % points.size()]
+		if a.distance_to(b) < 0.3:
+			continue
+		var key := _face_key((b - a).normalized(), a)
+		if not _faces.has(key):
+			_faces[key] = []
+		_faces[key].append([a, b, bottom, top, level])
+	return level
+
+
+## Walls on the same line share a key: their direction, and how far the line passes
+## from the cell's corner (in steps wide enough to forgive rounding).
+func _face_key(along: Vector2, point: Vector2) -> Vector2i:
+	return Vector2i(roundi(along.angle() * 20.0), roundi(along.cross(point) / 25.0))
 
 
 ## A brick chimney near one end of the ridge, with a pot on top.

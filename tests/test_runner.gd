@@ -38,6 +38,7 @@ const SCRIPTS := [
 	"res://src/lamps/lamp_planner.gd", "res://src/lamps/lamp_library.gd",
 	"res://src/fences/fence_planner.gd", "res://src/street/street_planner.gd",
 	"res://src/street/street_library.gd",
+	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
 	"res://src/main.gd",
 ]
 const TEMP := "user://selftest"
@@ -99,7 +100,8 @@ func _ready() -> void:
 				_test_cell_grid, _test_cell_store, _test_chunks,
 				_test_import, _test_buildings, _test_terrain, _test_detail, _test_structures,
 				_test_auto_download, _test_aerial_photos, _test_signs, _test_shops,
-				_test_street_life]:
+				_test_street_life,
+				_test_fences_and_gps]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -301,7 +303,7 @@ func _test_street_life() -> bool:
 	street.plan_driveways(fences.driveways)
 	street.plan_car_parks(data.parking, frame)
 
-	_check(fences.count > 0 and not fences.solid.is_empty(), "fences stand in front of houses")
+	_check(not fences.driveways.is_empty(), "houses get driveways")
 	_check(not street.cars.is_empty(), "cars are left in driveways and car parks")
 	var off_road := true
 	for car in street.cars:
@@ -315,6 +317,55 @@ func _test_street_life() -> bool:
 	_check(found.has("cafe_table") and found.has("cafe_chair"), "the cafe has tables outside")
 	var meshes: Dictionary = load("res://src/street/street_library.gd").load_meshes()
 	_check(not meshes.is_empty(), "street models load")
+	var nature = load("res://src/nature/overgrowth_planner.gd").new()
+	nature.plan(graph.ways, terrain, inside)
+	_check(nature.count > 100, "grass and leaves grow along the street")
+	var lanes_clear := true
+	for key in nature.groups:
+		for placed in nature.groups[key]:
+			lanes_clear = lanes_clear and absf(placed.origin.z - 500.0) > 4.0
+	_check(lanes_clear, "the driving lanes stay clear")
+	_check(load("res://src/nature/overgrowth_meshes.gd").make().size() == 2, "grass shapes are made")
+	return true
+
+
+## Neighbouring houses are fenced from each other; their front yards stay mostly open.
+## The GPS turns the map so that ahead is up.
+func _test_fences_and_gps() -> bool:
+	var frame := FlatFrame.new()
+	var roads: Array = [_road("residential", [1, 2], [Vector2(0, 500), Vector2(400, 500)])]
+	var graph = load("res://src/roads/road_graph.gd").new()
+	graph.build(roads, frame)
+	var terrain = load("res://src/terrain/height_grid.gd").new()
+	terrain.setup(null, Callable())
+	var outlines: Array = []
+	for i in 10:
+		var x := 40.0 + i * 20.0
+		var outline := PackedVector2Array([Vector2(x, 515), Vector2(x + 10, 515),
+			Vector2(x + 10, 527), Vector2(x, 527)])
+		outlines.append([outline, Vector2(x + 5, 521), {"id": 200 + i, "tags": {"building": "house"}}])
+	var fences = load("res://src/fences/fence_planner.gd").new()
+	fences.plan(graph.ways, outlines, terrain, Rect2(0.0, 0.0, 1000.0, 1000.0))
+	_check(fences.boundary_count > 20, "fences stand between and behind houses")
+	_check(fences.front_count < 25, "most front yards are open")
+	var behind := true
+	for key in fences.groups:
+		var points: PackedVector3Array = fences.groups[key]["vertices"]
+		var paints: PackedColorArray = fences.groups[key]["colors"]
+		for i in points.size():
+			if paints[i].a > 0.9:
+				behind = behind and points[i].z >= 514.9
+	_check(behind, "tall fences start at the front of the houses")
+
+	var map = load("res://src/gps/gps_map.gd")
+	var ahead: Vector2 = map.to_screen(Vector2(0, -50), Vector2.ZERO, Vector2(0, -1), 1.0)
+	var right: Vector2 = map.to_screen(Vector2(50, 0), Vector2.ZERO, Vector2(0, -1), 1.0)
+	_check(ahead.is_equal_approx(map.ANCHOR + Vector2(0, -50)), "GPS shows ahead as up")
+	_check(right.is_equal_approx(map.ANCHOR + Vector2(50, 0)), "GPS shows right as right")
+	_check(map.compass_point(Vector2(1, 0), Vector2(0, -1)) == "E", "GPS compass")
+	_check(map.nearest_town(-43.5309, 172.6365) == "Christchurch", "GPS knows the nearest town")
+	var unit = load("res://src/gps/gps_unit.gd")
+	_check(unit != null and unit.can_instantiate(), "GPS unit loads")
 	return true
 
 
@@ -994,6 +1045,14 @@ func _test_buildings() -> bool:
 		if block.normals[i].y > 0.9:
 			roof_y = maxf(roof_y, block.vertices[i].y)
 	_check(absf(roof_y - 11.45) < 0.05, "a flat roof has a rim round it: %.2f m" % roof_y)
+	var twice = builder_script.new()
+	twice.add(house, {"building": "office", "height": "9 m"}, 10, flat)
+	twice.add(house, {"building": "office", "height": "9 m"}, 11, flat)
+	var west := {}
+	for vertex in twice.solid:
+		if vertex.x < 0.01:
+			west[snappedf(vertex.x, 0.01)] = true
+	_check(west.size() == 2, "walls in the same place are held apart: %s" % str(west.keys()))
 	var passage = builder_script.new()
 	passage.set_roads([{"kind": "residential", "tags": {},
 		"points": PackedVector2Array([Vector2(6, -20), Vector2(6, 20)])}])

@@ -335,7 +335,7 @@ void fragment() {
 	}
 	// Rain darkens the surface.
 	color *= mix(1.0, 0.80, wet * (1.0 - glass));
-	ALBEDO = pow(color, vec3(2.2));
+	ALBEDO = pow(max(color, vec3(0.0)), vec3(2.2));
 	// Glass is smooth and reflects the sky; walls and roofs are rough, less so when wet.
 	ROUGHNESS = mix(mix(0.9, 0.5, wet), 0.07, glass);
 	SPECULAR = mix(mix(0.2, 0.45, wet), 0.9, glass);
