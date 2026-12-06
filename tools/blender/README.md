@@ -24,7 +24,8 @@ If a step shows FAIL, copy the lines from that step and send them to me.
 | Step | Command | Result |
 |---|---|---|
 | signs | `run_blender_assets.bat signs` | `assets/signs/nz_signs.glb` with rounded plate edges and smoothed posts |
-| roads | `run_blender_assets.bat roads` | `assets/roads/asphalt_detail.png`, `paint_detail.png` (the game lays these over its road look) |
+| roads | `run_blender_assets.bat roads` | `assets/roads/asphalt_detail.png`, `paint_detail.png` (the game lays these over its road look), and the road kit below |
+| roadkit | `run_blender_assets.bat roadkit` | `assets/roads/nz_road_kit.glb`: manhole cover, kerb drain grate and cat's eyes with smoothed edges (a plain version is already supplied) |
 | previews | `run_blender_assets.bat previews` | `tools/blender/previews/signs.png`, `car_front.png`, `car_side.png` |
 | car | `run_blender_assets.bat car` | **Experimental.** A copy of the Kowhai Coupe with rounded body edges in `vehicles/imported/nz_kowhai_coupe_blender`. The original is not touched. |
 

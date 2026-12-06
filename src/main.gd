@@ -25,6 +25,9 @@ const AutoDownloader = preload("res://src/map/auto_downloader.gd")
 const AerialPhotos = preload("res://src/imagery/aerial_photos.gd")
 ## Optional: the dashboard GPS. The game works without it.
 const GPS_SCRIPT := "res://src/gps/gps_unit.gd"
+## Optional: the car radio, which plays the player's own music files (see src/radio/).
+const RADIO_PLAYER := "res://src/radio/radio_player.gd"
+const RADIO_SCREEN := "res://src/radio/radio_screen.gd"
 
 ## Radius loaded immediately before the car is placed; the rest streams in.
 const START_RADIUS := 600.0
@@ -74,6 +77,8 @@ var _car
 var _car_camera
 var _drive_hud
 var _gps  # The GPS on the dashboard.
+var _radio  # The music player; it stays when the car is reset.
+var _radio_screen  # The radio's screen on the dashboard.
 var _gps_street := ""
 var _hud
 var _pause
@@ -112,6 +117,7 @@ func _ready() -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_4X
 	_streamer = Streamer.new()
 	add_child(_streamer)
+	_add_radio_player()
 	_streamer.apply_sky(_atmosphere.state())
 	_car_camera = CarCamera.new()
 	add_child(_car_camera)
@@ -333,6 +339,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_choose_house("slattery" if event.shift_pressed else "maple_place")
 	elif event.physical_keycode == KEY_N and _gps != null:
 		_notify(_gps.cycle(), 2.0)
+	elif _radio != null and _radio_key(event.physical_keycode):
+		pass
 	elif event.physical_keycode == KEY_T:
 		_notify(_atmosphere.cycle_speed(), 3.0)
 	elif event.physical_keycode == KEY_Y:
@@ -533,6 +541,7 @@ func _start_driving(near_to: Vector2, heading := Vector2.ZERO) -> void:
 	_add_headlights()
 	_add_driver()
 	_add_gps()
+	_add_radio_screen()
 	_car_camera.follow(_car)
 	_car_camera.set_active(true)
 	_name_timer = 0.0
@@ -559,6 +568,7 @@ func _remove_car() -> void:
 	_leave_foot_mode()
 	_car_lights = null
 	_gps = null
+	_radio_screen = null
 	remove_child(_car)
 	_car.queue_free()
 	_car = null
@@ -576,6 +586,56 @@ func _close_setup() -> void:
 	_hud.set_panel_visible(false)
 	if _on_foot:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## The music player. A fault in its script only removes the radio.
+func _add_radio_player() -> void:
+	var script = load(RADIO_PLAYER)
+	if script == null or not script.can_instantiate():
+		return
+	_radio = script.new()
+	add_child(_radio)
+
+
+## The radio's screen on the dashboard.
+func _add_radio_screen() -> void:
+	_radio_screen = null
+	if _radio == null:
+		return
+	var script = load(RADIO_SCREEN)
+	if script == null or not script.can_instantiate():
+		return
+	_radio_screen = script.new()
+	_car.add_child(_radio_screen)
+	_radio_screen.build(_car.spec.eye_position, _radio)
+
+
+## Radio keys: O on/off, U and I previous and next song, - and = volume, C large screen,
+## X opens the music folder. Returns true if the key was one of them.
+func _radio_key(key: int) -> bool:
+	if _car == null or _on_foot:
+		return false
+	match key:
+		KEY_O:
+			_notify(_radio.toggle(), 3.0)
+		KEY_I:
+			_notify(_radio.next(), 3.0)
+		KEY_U:
+			_notify(_radio.previous(), 3.0)
+		KEY_EQUAL:
+			_notify(_radio.change_volume(1), 2.0)
+		KEY_MINUS:
+			_notify(_radio.change_volume(-1), 2.0)
+		KEY_C:
+			if _radio_screen == null:
+				return false
+			_notify(_radio_screen.toggle_large(), 2.0)
+		KEY_X:
+			_radio.open_folder()
+			_notify("Opening the music folder", 3.0)
+		_:
+			return false
+	return true
 
 
 ## The GPS on the dashboard. A fault in its scripts only removes the GPS.

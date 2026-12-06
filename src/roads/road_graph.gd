@@ -5,7 +5,8 @@ extends RefCounted
 
 const Rules = preload("res://src/roads/road_rules.gd")
 
-## node id -> { "pos": Vector2, "arms": Array of { "dir", "half", "length" } }
+## node id -> { "pos": Vector2, "arms": Array of { "dir", "half", "length", "arrives" } }.
+## "arrives" is false for an arm of a one-way road that only leads away from the node.
 var nodes: Dictionary = {}
 ## Each: { "kind", "name", "tags", "width", "points": PackedVector2Array,
 ##   "ids": PackedInt64Array }
@@ -40,8 +41,12 @@ func build(roads: Array, frame) -> void:
 		if ids.size() < 2:
 			skipped_ways += 1
 			continue
+		# 1 if traffic only runs from the first node to the next, -1 if only back, 0 both ways.
+		var flow := 0
+		if Rules.is_one_way(feature["kind"], tags):
+			flow = -1 if str(tags.get("oneway", "")) == "-1" else 1
 		for i in range(1, ids.size()):
-			_connect(ids[i - 1], ids[i], width * 0.5)
+			_connect(ids[i - 1], ids[i], width * 0.5, flow)
 		ways.append({
 			"kind": feature["kind"], "name": feature["name"], "tags": tags,
 			"width": width, "points": points, "ids": ids,
@@ -91,7 +96,7 @@ func _add_node(id: int, position: Vector2) -> void:
 		_parent[id] = id
 
 
-func _connect(a: int, b: int, half: float) -> void:
+func _connect(a: int, b: int, half: float, flow := 0) -> void:
 	var root_a := _find(a)
 	var root_b := _find(b)
 	if root_a != root_b:
@@ -101,8 +106,10 @@ func _connect(a: int, b: int, half: float) -> void:
 	if length < 0.01:
 		return
 	var direction := offset / length
-	nodes[a]["arms"].append({"dir": direction, "half": half, "length": length})
-	nodes[b]["arms"].append({"dir": -direction, "half": half, "length": length})
+	nodes[a]["arms"].append({"dir": direction, "half": half, "length": length,
+		"arrives": flow != 1})
+	nodes[b]["arms"].append({"dir": -direction, "half": half, "length": length,
+		"arrives": flow != -1})
 
 
 func _find(id: int) -> int:

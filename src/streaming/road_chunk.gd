@@ -609,6 +609,19 @@ func _set_lens_materials(instance: MeshInstance3D, group: int) -> void:
 
 ## Boards for named shops, cafes and fuel stations, with lettering made near the car.
 func _add_shops() -> void:
+	# Only lettering to add (no boards): skip the board mesh.
+	var board_count: int = (_shops["vertices"] as PackedVector3Array).size()
+	if board_count >= 3:
+		_add_board_mesh()
+	for label in _shops["labels"]:
+		label["labels"] = []
+		_blades.append(label)
+	var poles: PackedVector3Array = _shops["solid"]
+	for start in range(0, poles.size(), PIECE):
+		_solid.append([poles.slice(start, start + PIECE), LAYER_BUILDING, "building"])
+
+
+func _add_board_mesh() -> void:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = _shops["vertices"]
@@ -632,12 +645,6 @@ func _add_shops() -> void:
 			lamp_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_set_lens_materials(lamp_instance, 0)
 			add_child(lamp_instance)
-	for label in _shops["labels"]:
-		label["labels"] = []
-		_blades.append(label)
-	var poles: PackedVector3Array = _shops["solid"]
-	for start in range(0, poles.size(), PIECE):
-		_solid.append([poles.slice(start, start + PIECE), LAYER_BUILDING, "building"])
 
 
 ## Makes or removes street name lettering to suit the car's position, measured
@@ -671,7 +678,7 @@ func _make_labels(blade: Dictionary) -> Array:
 		label.text = str(blade["text"])
 		label.font_size = 96
 		label.pixel_size = float(blade.get("pixel", 0.0015))  # Street names: capitals about 10 cm tall.
-		label.modulate = Color(1.0, 1.0, 1.0)
+		label.modulate = blade.get("color", Color(1.0, 1.0, 1.0))
 		label.outline_size = 0
 		label.shaded = false
 		label.double_sided = false

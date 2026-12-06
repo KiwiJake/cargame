@@ -16,22 +16,28 @@ static func make() -> Dictionary:
 
 	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
-	for blade in 16:
+	# Slim blades that bend over, each in two pieces, dark at the root and bright at the tip.
+	for blade in 26:
 		var angle := random.randf() * TAU
-		var foot := Vector3(cos(angle), 0.0, sin(angle)) * random.randf_range(0.0, 0.14)
-		var lean := Vector3(cos(angle), 0.0, sin(angle)) * random.randf_range(0.03, 0.16)
-		var side := Vector3(-sin(angle), 0.0, cos(angle)) * 0.013
-		var tip := foot + lean + Vector3(0.0, random.randf_range(0.14, 0.38), 0.0)
+		var foot := Vector3(cos(angle), 0.0, sin(angle)) * random.randf_range(0.0, 0.15)
+		var way := random.randf() * TAU
+		var height := random.randf_range(0.16, 0.42)
+		var lean := Vector3(cos(way), 0.0, sin(way)) * random.randf_range(0.04, 0.20)
+		var side := Vector3(-sin(way), 0.0, cos(way)) * random.randf_range(0.009, 0.016)
+		var middle := foot + lean * 0.3 + Vector3(0.0, height * 0.58, 0.0)
+		var tip := foot + lean + Vector3(0.0, height * 0.9, 0.0)
 		# Some blades have gone dry. Alpha is how far the wind moves a corner.
-		var dry := random.randf() < 0.22
-		var low := Color(0.13, 0.20, 0.07, 0.0)
-		var high := Color(0.55, 0.48, 0.24, 1.0) if dry else Color(0.33, 0.47, 0.16, 1.0)
-		vertices.append(foot - side)
-		vertices.append(foot + side)
-		vertices.append(tip)
-		colors.append(low)
-		colors.append(low)
-		colors.append(high)
+		var dry := random.randf() < 0.18
+		var shade := random.randf_range(-0.04, 0.05)
+		var low := Color(0.10 + shade, 0.20 + shade, 0.05, 0.0)
+		var mid := Color(0.40, 0.36, 0.17, 0.5) if dry else Color(0.24 + shade, 0.42 + shade, 0.11, 0.5)
+		var high := Color(0.62, 0.55, 0.28, 1.0) if dry else Color(0.46 + shade, 0.64 + shade, 0.21, 1.0)
+		for corner: Vector3 in [foot - side, foot + side, middle + side * 0.8,
+				foot - side, middle + side * 0.8, middle - side * 0.8,
+				middle - side * 0.8, middle + side * 0.8, tip]:
+			vertices.append(corner)
+		for paint: Color in [low, low, mid, low, mid, mid, mid, mid, high]:
+			colors.append(paint)
 	var tuft := _mesh(vertices, colors, material)
 
 	vertices = PackedVector3Array()

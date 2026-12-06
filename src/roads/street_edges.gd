@@ -11,7 +11,7 @@ const Mesher = preload("res://src/roads/road_mesh_builder.gd")
 const Rules = preload("res://src/roads/road_rules.gd")
 
 ## Kerb: width, top height, and top height where a driveway crosses it.
-const KERB_WIDTH := 0.12
+const KERB_WIDTH := 0.15
 const KERB_TOP := 0.13
 const KERB_LOW := 0.045
 ## The concrete channel lies on the road edge, inside the kerb.
@@ -24,6 +24,17 @@ const BIKE_NARROW := 1.2
 const TRAFFIC_ROOM := 2.8
 const BIKE_KINDS := ["primary", "secondary", "tertiary"]
 const GROUP := 64.0
+## Road kit (see road_kit_library.gd): a manhole about every MANHOLE_EVERY metres along town
+## streets, and cat's eyes every STUD_EVERY metres down the middle of main roads.
+const MANHOLE_EVERY := 70.0
+const STUD_EVERY := 10.0
+## Real studs are about 10 cm wide and nearly invisible from a car in a game, so they are drawn
+## a little over twice the size.
+const STUD_SCALE := 2.4
+const STUD_KINDS := ["motorway", "trunk", "primary", "secondary"]
+## How high the models' own origin is above the ground: the road, and the drain channel.
+const ROAD_LIFT := 0.02
+const CHANNEL_LIFT := 0.026
 const BUCKET := 40.0
 ## Corner curves are drawn as this many straight pieces.
 const PIECES := 14
@@ -57,6 +68,8 @@ var path: Array = []
 var paint: Array = []
 ## [kind ("bush" or "shrub"), group square] -> Array of Transform3D
 var shrubs: Dictionary = {}
+## Road kit copies (manholes, grates, cat's eyes), grouped the same way: [kind, square] -> transforms.
+var kit: Dictionary = {}
 ## Where gardens are, so that fences and weeds keep out: [middle, radius].
 var gardens: Array = []
 var corners := 0
@@ -276,6 +289,13 @@ func plan_streets(graph, driveways: Array) -> void:
 		var way: Dictionary = graph.ways[number]
 		var paved: bool = Mesher.has_footpaths(way)
 		var bike := bike_width(way)
+		var raised := str(way["tags"].get("bridge", "no")) != "no" \
+			or str(way["tags"].get("tunnel", "no")) != "no"
+		if raised:
+			continue  # Decks and tunnels have their own heights, so the kit stays off them.
+		if str(way["kind"]) in STUD_KINDS:
+			for chain in _chains(graph, way):
+				_cats_eyes(graph, chain)
 		if not paved and bike <= 0.0:
 			continue
 		var half: float = float(way["width"]) * 0.5
@@ -285,6 +305,7 @@ func plan_streets(graph, driveways: Array) -> void:
 			var ends: Array = chain["ids"]
 			if paved:
 				_edges(graph, number, points, total, ends, half)
+				_manholes(graph, number, points, total, ends, half)
 			if bike > 0.0:
 				_cycle_lanes(graph, way, points, total, ends, bike)
 
@@ -335,6 +356,8 @@ func _edges(graph, number: int, points: PackedVector2Array, total: float, ends: 
 
 
 func _grate(spot: Vector2, along: Vector2) -> void:
+	# The model of the grate sits over the painted one, which stays as a fallback.
+	_place("road_grate", spot, along, CHANNEL_LIFT)
 	var across := along.orthogonal()
 	_stripe(_layer(GRATE), spot - along * 0.45, spot + along * 0.45, 0.16, GRATE_Y)
 	for k in 6:
@@ -360,19 +383,45 @@ func _kerb_line(line: PackedVector2Array, side: float, drops: bool) -> void:
 		var top := KERB_LOW if drops and _at_driveway(middle) else KERB_TOP
 		var low_a: float = _terrain.road_height(a)
 		var low_b: float = _terrain.road_height(b)
-		var rise := Vector3(0.0, top, 0.0)
-		var base := Vector3(0.0, 0.02, 0.0)
 		var front_a := Vector3(a.x, low_a, a.y)
 		var front_b := Vector3(b.x, low_b, b.y)
 		var behind_a := Vector3(back[i - 1].x, low_a, back[i - 1].y)
 		var behind_b := Vector3(back[i].x, low_b, back[i].y)
 		var out := (back[i] - b).normalized()
-		_face(front_a + base, front_b + base, front_b + rise, front_a + rise,
-			Vector3(-out.x, 0.0, -out.y), KERB.darkened(0.12))
-		_face(front_a + rise, front_b + rise, behind_b + rise, behind_a + rise,
-			Vector3.UP, KERB)
-		_face(behind_a + base, behind_b + base, behind_b + rise, behind_a + rise,
-			Vector3(out.x, 0.0, out.y), KERB.darkened(0.2))
+		_rounded_kerb(front_a, front_b, behind_a, behind_b, out, top)
+
+
+## One piece of kerb with a rounded top edge, like poured concrete: a short vertical face,
+## a quarter-round roll over the front, the flat top, and a small bevel at the back.
+## "top" is its height above the road.
+func _rounded_kerb(front_a: Vector3, front_b: Vector3, behind_a: Vector3, behind_b: Vector3,
+		out: Vector2, top: float) -> void:
+	var roll := minf(0.075, (top - 0.02) * 0.65)
+	var bevel := minf(0.035, (top - 0.02) * 0.4)
+	var wide := KERB_WIDTH
+	# [how far back from the road edge, height]
+	var profile: Array = [[0.0, 0.02], [0.0, top - roll],
+		[roll - roll * 0.7071, top - roll + roll * 0.7071], [roll, top],
+		[wide - bevel, top], [wide, top - bevel], [wide, 0.02]]
+	var toward := Vector3(out.x, 0.0, out.y)
+	for k in profile.size() - 1:
+		var from: Array = profile[k]
+		var to: Array = profile[k + 1]
+		var along_from: float = float(from[0]) / wide
+		var along_to: float = float(to[0]) / wide
+		var a0 := front_a.lerp(behind_a, along_from) + Vector3(0.0, float(from[1]), 0.0)
+		var b0 := front_b.lerp(behind_b, along_from) + Vector3(0.0, float(from[1]), 0.0)
+		var b1 := front_b.lerp(behind_b, along_to) + Vector3(0.0, float(to[1]), 0.0)
+		var a1 := front_a.lerp(behind_a, along_to) + Vector3(0.0, float(to[1]), 0.0)
+		# The outward normal of this step of the profile, in (back, up).
+		var step := Vector2(float(to[0]) - float(from[0]), float(to[1]) - float(from[1])).normalized()
+		var normal := toward * (-step.y) + Vector3.UP * step.x
+		var shade := 0.0
+		if normal.dot(toward) < 0.0:
+			shade = 0.14 * (1.0 - normal.y)
+		else:
+			shade = 0.2 * (1.0 - normal.y)
+		_face(a0, b0, b1, a1, normal, KERB.darkened(shade))
 
 
 ## Width of the cycle lane on each side of this street, or 0 for none.
@@ -574,6 +623,57 @@ func _shrub(kind: String, spot: Vector2, size: float, random: RandomNumberGenera
 	if not shrubs.has(key):
 		shrubs[key] = []
 	shrubs[key].append(Transform3D(basis, Vector3(spot.x, height + 0.05, spot.y)))
+
+
+## A manhole cover now and then in a traffic lane, clear of the junctions at each end.
+func _manholes(graph, number: int, points: PackedVector2Array, total: float, ends: Array,
+		half: float) -> void:
+	var random := RandomNumberGenerator.new()
+	random.seed = hash([number, int(points[0].x), int(points[0].y)])
+	var margin := 0.0
+	for end: int in [0, 1]:
+		if int(graph.degree(ends[end])) >= 3:
+			margin = maxf(margin, float(graph.max_half_width(ends[end])) + 6.0)
+	var distance := 25.0 + random.randf() * MANHOLE_EVERY * 0.5
+	var side := 1.0 if random.randf() < 0.5 else -1.0
+	while distance < total - margin - 10.0:
+		if distance > margin:
+			var here := _along(points, distance)
+			var away: Vector2 = here[1]
+			var spot: Vector2 = here[0] + Vector2(-away.y, away.x) * side * half * 0.5 \
+				+ away * random.randf_range(-0.3, 0.3)
+			if _inside.has_point(spot):
+				_place("road_manhole", spot, away, ROAD_LIFT)
+		distance += MANHOLE_EVERY * random.randf_range(0.8, 1.3)
+		side = -side
+
+
+## Cat's eyes down the centre line of a main road, clear of the junctions at each end.
+func _cats_eyes(graph, chain: Dictionary) -> void:
+	var points: PackedVector2Array = chain["points"]
+	var ends: Array = chain["ids"]
+	var total := _length(points)
+	var margin := 0.0
+	for end: int in [0, 1]:
+		if int(graph.degree(ends[end])) >= 3:
+			margin = maxf(margin, float(graph.max_half_width(ends[end])) + 4.0)
+	var distance := maxf(margin, 3.0)
+	while distance < total - margin:
+		var here := _along(points, distance)
+		var spot: Vector2 = here[0]
+		if _inside.has_point(spot):
+			_place("road_cat_eye", spot, here[1], ROAD_LIFT, STUD_SCALE)
+		distance += STUD_EVERY
+
+
+## One copy of a road kit model at "spot", its long side along "along", "lift" above the road.
+func _place(kind: String, spot: Vector2, along: Vector2, lift: float, size := 1.0) -> void:
+	var basis := Basis(Vector3.UP, atan2(along.x, along.y)) * Basis.from_scale(Vector3.ONE * size)
+	var height: float = _terrain.road_height(spot)
+	var key := [kind, Vector2i(floori(spot.x / GROUP), floori(spot.y / GROUP))]
+	if not kit.has(key):
+		kit[key] = []
+	kit[key].append(Transform3D(basis, Vector3(spot.x, height + lift, spot.y)))
 
 
 func _layer(colour: Color) -> Array:

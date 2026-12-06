@@ -48,6 +48,18 @@ def run(what, tamper=False):
             body = b"glTF" + struct.pack("<II", 2, 20 + len(text)) + struct.pack("<II", len(text), 0x4E4F534A) + text
             open(filepath, "wb").write(body)
             return
+        if filepath and filepath.endswith("nz_road_kit_new.glb"):
+            import json
+            import struct
+            document = {"asset": {"version": "2.0"},
+                        "nodes": [{"name": n} for n in ("road_manhole", "road_grate", "road_cat_eye")],
+                        "materials": [{"name": n} for n in ("road_iron", "road_concrete", "road_pit",
+                                                            "road_stud", "road_reflector")]}
+            text = json.dumps(document).encode()
+            text += b" " * (-len(text) % 4)
+            body = b"glTF" + struct.pack("<II", 2, 20 + len(text)) + struct.pack("<II", len(text), 0x4E4F534A) + text
+            open(filepath, "wb").write(body)
+            return
         if filepath and filepath.endswith("nz_lamps_new.glb"):
             import json
             import struct
@@ -113,6 +125,10 @@ check(code == 0 and all(results) and os.path.exists(os.path.join(work, "assets",
 work, code, results = run("lamps")
 check(code == 0 and all(results) and os.path.exists(os.path.join(work, "assets", "lamps", "nz_lamps.glb")),
       "lamps step passes and writes the file")
+
+work, code, results = run("roadkit")
+check(code == 0 and all(results) and os.path.exists(os.path.join(work, "assets", "roads", "nz_road_kit.glb")),
+      "roadkit step passes and writes the file")
 
 work, code, results = run("smooth")
 data_file = os.path.join(work, "vehicles", "imported", "nz_kowhai_coupe_blender", "car_data.json")

@@ -67,6 +67,8 @@ var uv2s := PackedVector2Array()
 ## Wall triangles the car can crash into.
 var solid := PackedVector3Array()
 var count := 0
+## Lettering for the chosen photo buildings: same fields as the shop labels (shop_planner.gd).
+var sign_labels: Array = []
 var _road_buckets: Dictionary = {}
 ## Streets for turning modern houses to face them: [[a, b, half width], ...].
 var _streets: Array = []

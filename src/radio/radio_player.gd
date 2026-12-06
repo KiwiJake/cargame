@@ -1,0 +1,191 @@
+extends Node
+## The car radio's music player. It plays the player's own mp3 and ogg files from a music
+## folder on their PC (user://music, which is %APPDATA%\Godot\app_userdata\NZDriving\music on
+## Windows). Nothing is downloaded and no account is needed. It lives in the main scene, not in
+## the car, so the music carries on when the car is reset.
+##
+## Why not Spotify or YouTube: Spotify's Web API now needs a Premium account and can only remote
+## control the Spotify app, and YouTube's terms do not allow taking audio from its videos.
+
+signal changed
+
+const FOLDER := "user://music"
+const SETTINGS := "user://nzdriving_radio.cfg"
+const EXTENSIONS: Array[String] = ["mp3", "ogg"]
+const MAX_DEPTH := 2
+const VOLUME_STEP := 0.1
+
+## Full paths of the music files, in name order.
+var tracks: Array[String] = []
+var index := 0
+var playing := false
+var volume := 0.7
+var folder := FOLDER
+
+var _player: AudioStreamPlayer
+var _length := 0.0
+
+
+func _ready() -> void:
+	_load_settings()
+	_player = AudioStreamPlayer.new()
+	_player.bus = "Master"
+	_player.finished.connect(_on_finished)
+	add_child(_player)
+	_apply_volume()
+	rescan()
+
+
+## Looks in the music folder again, keeping the same song if it is still there.
+func rescan() -> void:
+	var current := current_path()
+	DirAccess.make_dir_recursive_absolute(folder)
+	tracks = []
+	_scan(folder, 0)
+	tracks.sort()
+	index = maxi(tracks.find(current), 0) if not tracks.is_empty() else 0
+	changed.emit()
+
+
+func _scan(path: String, depth: int) -> void:
+	var directory := DirAccess.open(path)
+	if directory == null:
+		return
+	for file in directory.get_files():
+		if file.get_extension().to_lower() in EXTENSIONS:
+			tracks.append(path.path_join(file))
+	if depth < MAX_DEPTH:
+		for sub in directory.get_directories():
+			_scan(path.path_join(sub), depth + 1)
+
+
+func current_path() -> String:
+	return tracks[index] if index >= 0 and index < tracks.size() else ""
+
+
+## The song's name for the screen: the file name without its ending.
+func current_title() -> String:
+	return title_of(current_path())
+
+
+static func title_of(path: String) -> String:
+	return path.get_file().get_basename().replace("_", " ")
+
+
+func title_at(position: int) -> String:
+	if tracks.is_empty():
+		return ""
+	return title_of(tracks[posmod(position, tracks.size())])
+
+
+## Seconds into the song, and how long it is (0 when nothing is playing).
+func elapsed() -> float:
+	return _player.get_playback_position() if playing and _player != null else 0.0
+
+
+func length() -> float:
+	return _length
+
+
+## Switches the radio on or off. Returns what to tell the player.
+func toggle() -> String:
+	if playing:
+		playing = false
+		_player.stop()
+		changed.emit()
+		return "Radio off"
+	rescan()
+	if tracks.is_empty():
+		changed.emit()
+		return "Radio: no music found. Press X to open the music folder"
+	return "Radio: " + _play(index)
+
+
+func next() -> String:
+	return _step(1)
+
+
+func previous() -> String:
+	return _step(-1)
+
+
+func change_volume(direction: int) -> String:
+	volume = clampf(snappedf(volume + VOLUME_STEP * float(direction), 0.01), 0.0, 1.0)
+	_apply_volume()
+	_save_settings()
+	changed.emit()
+	return "Radio volume %d%%" % roundi(volume * 100.0)
+
+
+## Opens the music folder in Windows Explorer, making it first if it is not there.
+func open_folder() -> void:
+	DirAccess.make_dir_recursive_absolute(folder)
+	OS.shell_open(ProjectSettings.globalize_path(folder))
+
+
+func _step(direction: int) -> String:
+	if tracks.is_empty():
+		return "Radio: no music found. Press X to open the music folder"
+	index = posmod(index + direction, tracks.size())
+	if not playing:
+		changed.emit()
+		return "Radio is off. Next up: " + current_title()
+	return "Radio: " + _play(index)
+
+
+## Plays song number "number". If its file cannot be read it is skipped (up to one full lap).
+func _play(number: int) -> String:
+	for attempt in tracks.size():
+		index = posmod(number + attempt, tracks.size())
+		var stream := load_stream(tracks[index])
+		if stream != null:
+			_player.stream = stream
+			_length = stream.get_length()
+			_player.play()
+			playing = true
+			_save_settings()
+			changed.emit()
+			return current_title()
+		push_warning("Radio: could not read %s, skipping it." % tracks[index])
+	playing = false
+	_player.stop()
+	changed.emit()
+	return "no song could be read"
+
+
+## An audio stream made from a music file, or null if it cannot be read.
+static func load_stream(path: String) -> AudioStream:
+	var ending := path.get_extension().to_lower()
+	if ending == "mp3":
+		var bytes := FileAccess.get_file_as_bytes(path)
+		if bytes.is_empty():
+			return null
+		var mp3 := AudioStreamMP3.new()
+		mp3.data = bytes
+		return mp3 if mp3.get_length() > 0.0 else null
+	if ending == "ogg":
+		return AudioStreamOggVorbis.load_from_file(path)
+	return null
+
+
+func _on_finished() -> void:
+	if playing and not tracks.is_empty():
+		_play(index + 1)
+
+
+func _apply_volume() -> void:
+	if _player != null:
+		# Quiet by default: a quarter of the way down the slider is already a clear sound.
+		_player.volume_db = linear_to_db(maxf(volume * volume, 0.0001))
+
+
+func _load_settings() -> void:
+	var config := ConfigFile.new()
+	if config.load(SETTINGS) == OK:
+		volume = clampf(float(config.get_value("radio", "volume", volume)), 0.0, 1.0)
+
+
+func _save_settings() -> void:
+	var config := ConfigFile.new()
+	config.set_value("radio", "volume", volume)
+	config.save(SETTINGS)

@@ -20,6 +20,9 @@ const DARK_GLASS := Color(0.12, 0.15, 0.18)
 ## One window bay, and the height of the sills and the tops of the tall windows.
 const BAY := 5.2
 const SILL := 2.3
+const SIGN_GREEN := Color(0.07, 0.22, 0.13)
+const GOLD := Color(0.93, 0.80, 0.48)
+const NAME := "SLATTERY & SONS"
 const HEAD := 5.9
 const ARCH_HALF := 1.25
 const ARCH_SPRING := 2.7
@@ -131,8 +134,12 @@ func _front(length: float, base: float, high: float, streets: Array, pick: int,
 		if k == arch_bay:
 			# The doors go down to the bottom of the wall, the lowest ground under the building.
 			_arch_door(middle, high, base)
+			_name_board(middle, high)
 		else:
 			_tall_window(middle, high)
+	if with_trees:
+		_no_entry(0.7, 1.0)
+		_menu_board(1.9)
 	var random := RandomNumberGenerator.new()
 	random.seed = pick
 	# Planter boxes along the footpath, wherever there is room beside the road.
@@ -230,6 +237,49 @@ func _arch_door(middle: float, floor_y: float, door_y: float) -> void:
 	_panel(middle - ARCH_HALF + 0.1, middle + ARCH_HALF - 0.1, floor_y + 1.0, spring, 0.06,
 		DARK_GLASS, GLASS)
 	_panel(middle - 0.04, middle + 0.04, door_y, spring + ARCH_HALF - 0.1, 0.07, GREEN)
+
+
+## The green board across the glass doors, lettered in gold.
+func _name_board(middle: float, floor_y: float) -> void:
+	var half := 1.25
+	var y0 := floor_y + 2.0
+	var y1 := floor_y + 2.62
+	_panel(middle - half - 0.05, middle + half + 0.05, y0 - 0.05, y1 + 0.05, 0.1, GOLD.darkened(0.25))
+	_panel(middle - half, middle + half, y0, y1, 0.115, SIGN_GREEN)
+	var width := half * 2.0
+	var wanted := 0.36 / (96.0 * 0.7)
+	var fit := (width - 0.3) / (float(NAME.length()) * 0.62 * 96.0 * 0.7)
+	_builder.sign_labels.append({"pos": _at(middle, (y0 + y1) * 0.5, 0.0),
+		"yaw": atan2(_out.x, _out.y), "text": NAME, "front": 0.13,
+		"pixel": minf(wanted, fit), "both": false, "near": 90.0, "color": GOLD})
+
+
+## The red No Entry disc on its pole at the end of the footpath, as in the photo.
+func _no_entry(s: float, out: float) -> void:
+	var spot := _a + _along * s + _out * out
+	var y: float = _ground.call(spot)
+	_box(Vector3(spot.x, y + 1.2, spot.y), Vector3(0.07, 2.4, 0.07), Color(0.62, 0.63, 0.64))
+	var centre_y := y + 2.45
+	var toward := Vector3(_out.x, 0.0, _out.y)
+	var sides := 14
+	for step in sides:
+		var t0 := TAU * float(step) / sides
+		var t1 := TAU * float(step + 1) / sides
+		_flat(_at(s, centre_y, out + 0.05), _at(s + cos(t0) * 0.3, centre_y + sin(t0) * 0.3, out + 0.05),
+			_at(s + cos(t1) * 0.3, centre_y + sin(t1) * 0.3, out + 0.05), toward, Color(0.80, 0.09, 0.10, PLAIN))
+	_panel(s - 0.24, s + 0.24, centre_y - 0.05, centre_y + 0.05, 0.06 + out, Color(0.95, 0.95, 0.95))
+
+
+## A white menu board standing against the wall by the corner.
+func _menu_board(s: float) -> void:
+	var spot := _a + _along * s + _out * 0.2
+	var y: float = _ground.call(spot)
+	_box(Vector3(spot.x, y + 0.95, spot.y), Vector3(0.9, 1.9, 0.08), Color(0.90, 0.90, 0.86))
+	for line in 7:
+		var top := y + 1.6 - float(line) * 0.17
+		_panel(s - 0.34, s + 0.34 - (0.2 if line % 3 == 2 else 0.0), top - 0.03, top, 0.25,
+			Color(0.22, 0.24, 0.26))
+	_panel(s - 0.4, s + 0.4, y + 1.7, y + 1.8, 0.25, SIGN_GREEN)
 
 
 # ----------------------------------------------------------------------- the footpath

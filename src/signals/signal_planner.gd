@@ -57,6 +57,10 @@ func _add_junction(id: int, graph, terrain, inside: Rect2) -> void:
 		var direction: Vector2 = arm["dir"]
 		if float(arm["length"]) < reach + 3.0:
 			continue
+		# A one-way road that only leads away from the junction has no traffic to stop. A light
+		# there would stand on the wrong side of the road, in the middle of a divided road.
+		if not bool(arm.get("arrives", true)):
+			continue
 		var left := Vector2(-direction.y, direction.x)
 		var spot := middle + direction * reach + left * (float(arm["half"]) + 0.8)
 		if not inside.has_point(spot):

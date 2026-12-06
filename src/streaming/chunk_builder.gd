@@ -198,6 +198,13 @@ func _build(data) -> Dictionary:
 			shop_boards = {"vertices": shops.vertices, "normals": shops.normals,
 				"colors": shops.colors, "indices": shops.indices, "labels": shops.labels,
 				"solid": shops.solid, "lamp_spots": shops.lamp_spots}
+	# Lettering on the chosen photo buildings travels with the shop labels.
+	if not buildings.sign_labels.is_empty():
+		if shop_boards.is_empty():
+			shop_boards = {"vertices": PackedVector3Array(), "normals": PackedVector3Array(),
+				"colors": PackedColorArray(), "indices": PackedInt32Array(), "labels": [],
+				"solid": PackedVector3Array(), "lamp_spots": []}
+		shop_boards["labels"] = (shop_boards["labels"] as Array) + buildings.sign_labels
 
 	# Street lamps: same safety, a fault here can only take the lamps away.
 	var street_lamps: Dictionary = {}
@@ -302,6 +309,8 @@ func _build(data) -> Dictionary:
 		extras = _with_edges(extras, edges, terrain)
 		for key in edges.shrubs:
 			overgrowth[key] = edges.shrubs[key]
+		for key in edges.kit:
+			overgrowth[key] = edges.kit[key]
 
 	return {"error": "", "extras": extras, "overgrowth": overgrowth, "street": street_life, "fences": front_fences, "graph": graph, "signals": traffic_lights, "shops": shop_boards, "lamps": street_lamps, "tiles": road_tiles, "streets": streets,
 		"signs": planned_signs, "sign_walls": sign_walls,

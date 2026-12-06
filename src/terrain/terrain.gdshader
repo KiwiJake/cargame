@@ -86,6 +86,14 @@ void fragment() {
 	float steep = 1.0 - normal.y;
 
 	vec3 color = mix(vec3(0.17, 0.26, 0.12), vec3(0.30, 0.40, 0.19), fine * 0.5 + patches * 0.5);
+	// Close up, grass is a crowd of blades: light and dark flecks at two small sizes (both
+	// repeats divide 100 m), fading out with distance so that far grass does not sparkle.
+	float near_ground = 1.0 - smoothstep(8.0, 60.0, length(CAMERA_POSITION_WORLD - world_position));
+	float blades = texture(noise, world_position.xz / 0.25).r * 0.55
+		+ texture(noise, world_position.xz / 0.1).r * 0.45;
+	float lush = texture(noise, world_position.xz / 1.0).r;
+	color *= mix(1.0, 0.68 + blades * 0.62, near_ground * 0.9);
+	color += vec3(0.03, 0.055, 0.0) * smoothstep(0.55, 0.9, blades + lush * 0.3) * near_ground;
 	vec3 tussock = mix(vec3(0.38, 0.33, 0.18), vec3(0.55, 0.46, 0.26), fine * 0.4 + patches * 0.6);
 	color = mix(color, tussock, smoothstep(120.0, 650.0, height + (patches - 0.5) * 220.0));
 	vec3 rock = mix(vec3(0.27, 0.25, 0.23), vec3(0.44, 0.41, 0.38), fine * 0.5 + patches * 0.5);
@@ -95,6 +103,13 @@ void fragment() {
 		* (1.0 - smoothstep(0.42, 0.70, steep));
 	color = mix(color, vec3(0.94, 0.96, 0.99), snow);
 	vec3 sand = mix(vec3(0.62, 0.55, 0.40), vec3(0.74, 0.67, 0.50), fine);
+	// Sand close up: fine grain, soft wind ripples, and a few shell and pebble flecks.
+	float grain = texture(noise, world_position.xz / 0.08).r;
+	float wind_ripple = texture(noise, world_position.xz * vec2(1.0 / 2.0, 1.0 / 0.25)).r;
+	float fleck = texture(noise, world_position.xz / 0.2).r;
+	sand *= mix(1.0, 0.82 + grain * 0.36 + (wind_ripple - 0.5) * 0.16, near_ground);
+	sand = mix(sand, mix(vec3(0.85, 0.82, 0.74), vec3(0.34, 0.30, 0.25), step(0.5, grain)),
+		step(0.955, fleck) * near_ground * 0.8);
 	// Far away the coarse grid would smear the shore into wide bands of sand.
 	float nearby = 1.0 - smoothstep(1500.0, 5000.0,
 		length(CAMERA_POSITION_WORLD - world_position));

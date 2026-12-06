@@ -40,6 +40,7 @@ const SCRIPTS := [
 	"res://src/street/street_library.gd",
 	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
 	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd",
+	"res://src/radio/radio_player.gd", "res://src/radio/radio_display.gd", "res://src/radio/radio_screen.gd",
 	"res://src/main.gd",
 ]
 const TEMP := "user://selftest"
@@ -106,7 +107,7 @@ func _ready() -> void:
 				_test_modern_house_and_roads,
 				_test_photo_house, _test_climate,
 				_test_saved_places,
-				_test_street_edges, _test_heritage_pub]:
+				_test_street_edges, _test_heritage_pub, _test_radio]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -437,6 +438,50 @@ func _test_photo_house() -> bool:
 	if builder.driveways.size() == 1:
 		var gate: Vector2 = builder.driveways[0][0]
 		_check(gate.y > 500.0 and gate.y < 515.0, "photo house driveway faces the viewer")
+	return true
+
+
+## The car radio finds music files, steps through them, keeps its volume in range, and skips
+## a file it cannot read instead of crashing. (Real songs are not needed: the files below are
+## deliberately not valid audio.)
+func _test_radio() -> bool:
+	var folder := "user://radio_test_music"
+	DirAccess.make_dir_recursive_absolute(folder + "/album")
+	for name_made in ["b_second.mp3", "a_first.ogg", "notes.txt", "album/c_third.mp3"]:
+		var file := FileAccess.open(folder + "/" + name_made, FileAccess.WRITE)
+		file.store_string("not audio")
+		file.close()
+	var radio = load("res://src/radio/radio_player.gd").new()
+	radio.folder = folder
+	add_child(radio)
+	_check(radio.tracks.size() == 3, "radio finds the three music files, not the text file: %d" % radio.tracks.size())
+	_check(radio.current_title() == "a first", "radio lists songs by name: %s" % radio.current_title())
+	radio.next()
+	_check(radio.index == 1 and not radio.playing, "next moves on without starting the radio")
+	radio.previous()
+	radio.previous()
+	_check(radio.index == 2, "previous wraps round to the last song")
+	var before: float = radio.volume
+	for press in 20:
+		radio.change_volume(1)
+	_check(radio.volume == 1.0, "volume stops at the top")
+	for press in 20:
+		radio.change_volume(-1)
+	_check(radio.volume == 0.0, "volume stops at the bottom")
+	radio.volume = before
+	radio.toggle()
+	_check(not radio.playing, "unreadable files are skipped and the radio stays off")
+	var display = load("res://src/radio/radio_display.gd").new()
+	display.radio = radio
+	add_child(display)
+	display.queue_redraw()
+	_check(radio.title_at(radio.index + 1) != "", "radio can name the next song")
+	display.queue_free()
+	radio.queue_free()
+	for name_made in ["b_second.mp3", "a_first.ogg", "notes.txt", "album/c_third.mp3"]:
+		DirAccess.remove_absolute(folder + "/" + name_made)
+	DirAccess.remove_absolute(folder + "/album")
+	DirAccess.remove_absolute(folder)
 	return true
 
 
@@ -1747,4 +1792,22 @@ func _test_street_edges() -> bool:
 			var at := Vector2(placed.origin.x, placed.origin.z)
 			in_lanes = in_lanes or absf(at.y) < 6.0 or absf(at.x) < 4.75
 	_check(not in_lanes, "no shrubs on the road")
+	# Road kit: cat's eyes down the middle of the main road, a drain grate at the kerb, and
+	# nothing placed on the crossing itself.
+	var studs := 0
+	var grates := 0
+	var in_junction := false
+	for key in edges.kit:
+		for placed in edges.kit[key]:
+			if key[0] == "road_cat_eye":
+				studs += 1
+				_check(absf(placed.origin.z) < 0.01, "cat's eyes sit on the centre line")
+			elif key[0] == "road_grate":
+				grates += 1
+			var at := Vector2(placed.origin.x, placed.origin.z)
+			if key[0] != "road_grate":
+				in_junction = in_junction or (absf(at.x) < 6.0 and absf(at.y) < 6.0)
+	_check(studs >= 8, "cat's eyes placed on the main road: %d" % studs)
+	_check(grates >= 2, "drain grates placed: %d" % grates)
+	_check(not in_junction, "no road kit in the middle of the junction")
 	return true

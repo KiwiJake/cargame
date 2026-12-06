@@ -620,6 +620,12 @@ func _create_ground() -> void:
 		_materials["overgrowth"] = growth
 		if growth.has("tuft"):
 			_materials["overgrowth_paint"] = growth["tuft"].surface_get_material(0)
+		# Manholes, drain grates and cat's eyes are drawn the same way, as copies.
+		var kit_library = load("res://src/roads/road_kit_library.gd")
+		if kit_library != null and kit_library.can_instantiate():
+			var kit: Dictionary = kit_library.load_meshes()
+			for kit_name: String in kit:
+				growth[kit_name] = kit[kit_name]
 	# Front fences, loaded with load() so a fault only removes them.
 	var fence_shader = load("res://src/fences/fence.gdshader")
 	if fence_shader != null:

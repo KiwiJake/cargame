@@ -41,6 +41,7 @@ import car_interior_parts  # noqa: E402
 import person_parts  # noqa: E402
 import signal_parts  # noqa: E402
 import lamp_parts  # noqa: E402
+import road_parts  # noqa: E402
 import mirror_parts  # noqa: E402
 import cabin_parts  # noqa: E402
 
@@ -335,6 +336,41 @@ def build_lamps(project):
         print("  The existing nz_lamps.glb was left as it was.")
 
 
+def build_roadkit(project):
+    print("== Road kit (manhole, drain grate, cat's eyes)")
+    reset_scene()
+    materials = {}
+    for name, info in road_parts.MATERIALS.items():
+        material = make_material(name, {"colour": info["colour"], "texture": None}, "")
+        shader = next((n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if shader is not None:
+            set_input(shader, "Roughness", info["rough"])
+            set_input(shader, "Metallic", info["metal"])
+        materials[name] = material
+    objects = []
+    for name, pieces in road_parts.build_models().items():
+        obj = build_model(name, pieces, materials)
+        smooth(obj, 50.0)
+        objects.append(obj)
+    target = os.path.join(project, "assets", "roads", "nz_road_kit.glb")
+    scratch = os.path.join(os.path.dirname(target), "nz_road_kit_new.glb")
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    export_glb(scratch, objects)
+    if not report(os.path.exists(scratch), "road kit exported"):
+        return
+    names, document = glb_node_names(scratch)
+    missing = [name for name in road_parts.MODEL_NAMES if name not in names]
+    material_names = {m.get("name", "") for m in document.get("materials", [])}
+    lost = [m for m in road_parts.MATERIALS if m not in material_names]
+    if report(not missing and not lost,
+              "road kit and its materials are in the file (missing: %s %s)" % (missing, lost)):
+        os.replace(scratch, target)
+        report(True, "wrote %s (%d KB)" % (target, os.path.getsize(target) // 1024))
+    else:
+        os.remove(scratch)
+        print("  The existing nz_road_kit.glb was left as it was.")
+
+
 # ------------------------------------------------------------------------------- roads
 def build_roads(project):
     print("== Road pictures")
@@ -610,6 +646,8 @@ def main():
         build_signs(project)
     if what in ("roads", "all"):
         build_roads(project)
+    if what in ("roads", "roadkit", "all"):
+        build_roadkit(project)
     if what in ("previews", "all"):
         print("== Preview pictures")
         preview_signs(project, options["size"])
