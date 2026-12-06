@@ -8,6 +8,12 @@ uniform sampler2D noise : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 sun_direction = vec3(0.45, 0.68, -0.58);
 // 1 by day, 0 at night: the sea only glows with daylight.
 uniform float daylight : hint_range(0.0, 1.0) = 1.0;
+// How much of each season shows, and morning frost.
+uniform float summer : hint_range(0.0, 1.0) = 0.0;
+uniform float autumn : hint_range(0.0, 1.0) = 0.0;
+uniform float winter : hint_range(0.0, 1.0) = 0.0;
+uniform float spring : hint_range(0.0, 1.0) = 0.0;
+uniform float frost : hint_range(0.0, 1.0) = 0.0;
 // The sea reflects these; they match the sky.
 uniform vec3 sky_horizon = vec3(0.66, 0.78, 0.90);
 uniform vec3 sky_zenith = vec3(0.16, 0.36, 0.70);
@@ -122,6 +128,16 @@ void fragment() {
 		vec3 shaded = pow(max(seen, vec3(0.0)), vec3(2.2)) * 0.8;
 		ground = mix(ground, shaded, picture.a * photo_amount);
 	}
+	// Seasons change what is green: dry in summer, olive in autumn, dull in winter.
+	float grass = smoothstep(0.0, 0.025, ground.g - max(ground.r, ground.b) * 0.97);
+	vec3 season_tint = vec3(1.0)
+		+ summer * vec3(0.30, 0.04, -0.10)
+		+ autumn * vec3(0.18, -0.08, -0.15)
+		+ winter * vec3(-0.12, -0.25, -0.05)
+		+ spring * vec3(-0.05, 0.22, -0.05);
+	ground *= mix(vec3(1.0), season_tint, grass);
+	ground = mix(ground, vec3(0.45, 0.52, 0.60), frost * (0.15 + 0.40 * grass)
+		* smoothstep(0.2, 0.8, patches + fine * 0.5));
 	ROUGHNESS = 0.95;
 	SPECULAR = 0.1;
 	if (sea <= 0.45) {

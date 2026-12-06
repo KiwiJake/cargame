@@ -49,7 +49,67 @@ static func make() -> Dictionary:
 			vertices.append(corner)
 			colors.append(shade)
 	var leaves := _mesh(vertices, colors, material)
-	return {"tuft": tuft, "leaves": leaves}
+	# Clipped garden shrubs (see roads/street_edges.gd): big dark ones and small grey-green ones.
+	var bush := _round_shrub(random, Color(0.20, 0.33, 0.13), 3)
+	var shrub := _round_shrub(random, Color(0.36, 0.46, 0.27), 2)
+	return {"tuft": tuft, "leaves": leaves, "bush": bush, "shrub": shrub}
+
+
+## A rounded shrub about 1 m in radius, resting on the ground: a lumpy dome covered in
+## small leaves, darker underneath.
+static func _round_shrub(random: RandomNumberGenerator, green: Color, rings: int) -> ArrayMesh:
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var around := rings * 4
+	var up := rings * 2
+	var points: Array = []
+	for j in up + 1:
+		var row: Array = []
+		var lift := PI * j / up
+		for i in around:
+			var turn := TAU * i / around
+			var way := Vector3(sin(lift) * cos(turn), cos(lift), sin(lift) * sin(turn))
+			var bumpy := 1.0 if j == 0 or j == up else random.randf_range(0.86, 1.08)
+			row.append([way * bumpy * Vector3(1.0, 0.85, 1.0) + Vector3(0.0, 0.7, 0.0), way])
+		points.append(row)
+	for j in up:
+		for i in around:
+			var next := (i + 1) % around
+			var corners := [points[j][i], points[j][next], points[j + 1][next], points[j + 1][i]]
+			var shade := random.randf_range(-0.08, 0.08)
+			for index: int in [0, 1, 2, 0, 2, 3]:
+				var point: Vector3 = corners[index][0]
+				vertices.append(point)
+				normals.append(corners[index][1])
+				var colour := green.darkened(clampf(0.55 - point.y * 0.45, 0.0, 0.55))
+				colors.append(colour.lightened(shade) if shade > 0.0 else colour.darkened(-shade))
+	# Loose leaves, which break up the smooth outline.
+	for leaf in rings * 60:
+		var way := Vector3(random.randf_range(-1.0, 1.0), random.randf_range(-0.5, 1.0),
+			random.randf_range(-1.0, 1.0)).normalized()
+		var foot := way * Vector3(1.04, 0.9, 1.04) + Vector3(0.0, 0.7, 0.0)
+		var side := way.cross(Vector3(0.3, 1.0, 0.2)).normalized() * 0.09
+		var tip := foot + side.cross(way).normalized() * 0.14 + way * 0.05
+		var colour := green.lightened(random.randf_range(0.0, 0.18))
+		for corner: Vector3 in [foot - side, foot + side, tip]:
+			vertices.append(corner)
+			normals.append(way)
+			colors.append(colour)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.roughness = 1.0
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, material)
+	return mesh
 
 
 static func _mesh(vertices: PackedVector3Array, colors: PackedColorArray,

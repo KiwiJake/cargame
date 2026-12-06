@@ -8,14 +8,17 @@ const FILE := "user://nzdriving_save.cfg"
 
 ## Writes the position (latitude and longitude), the way the car faces (x and z of its
 ## nose direction), the time of day and the weather.
-static func write(lat: float, lon: float, heading: Vector2, hour: float, weather: int) -> bool:
+static func write(lat: float, lon: float, heading: Vector2, hour: float, weather: int,
+		year_day := -1.0, automatic := true) -> bool:
 	var config := ConfigFile.new()
 	config.set_value("car", "lat", lat)
 	config.set_value("car", "lon", lon)
 	config.set_value("car", "heading_x", heading.x)
 	config.set_value("car", "heading_z", heading.y)
 	config.set_value("sky", "hour", hour)
-	config.set_value("sky", "weather", weather)
+	config.set_value("sky", "kind", weather)
+	config.set_value("sky", "year_day", year_day)
+	config.set_value("sky", "automatic", automatic)
 	return config.save(FILE) == OK
 
 
@@ -34,4 +37,7 @@ static func read() -> Dictionary:
 		return {}
 	return {"lat": lat, "lon": lon, "heading": heading.normalized(),
 		"hour": float(config.get_value("sky", "hour", 14.0)),
-		"weather": int(config.get_value("sky", "weather", 0))}
+		# Older saves have neither: the season then follows the PC's date.
+		"weather": int(config.get_value("sky", "kind", 0)),
+		"year_day": float(config.get_value("sky", "year_day", -1.0)),
+		"automatic": bool(config.get_value("sky", "automatic", true))}

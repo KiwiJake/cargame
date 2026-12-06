@@ -4,6 +4,7 @@ extends CanvasLayer
 const AerialPhotos = preload("res://src/imagery/aerial_photos.gd")
 const SoundSettings = preload("res://src/audio/sound_settings.gd")
 const Places = preload("res://src/map/places.gd")
+const SavedPlaces = preload("res://src/save/saved_places.gd")
 
 signal reset_pressed
 signal map_data_pressed
@@ -11,7 +12,8 @@ signal download_area_pressed
 signal automatic_changed(enabled: bool)
 signal photos_changed(enabled: bool)
 signal photo_key_changed(text: String)
-signal travel_requested(label: String, lat: float, lon: float)
+signal travel_requested(label: String, lat: float, lon: float, heading: Vector2)
+signal save_place_requested(label: String)
 
 const CONTROLS := """W   accelerate
 S   brake, then reverse
@@ -20,7 +22,10 @@ Space   handbrake
 R   reset car
 T   time of day: stopped / slow / fast
 Y   skip 3 hours
-G   weather: clear / overcast / rain
+G   weather: automatic / hold one kind
+J   skip to the next season
+B   save this spot for fast travel
+P   fast travel (saved places and towns)
 Hold right mouse   look around (driving)
 F   get out of / into the car
 V   change camera view
@@ -47,6 +52,13 @@ var _download_area: Button
 var _automatic: CheckButton
 var _photos: CheckButton
 var _photo_key: LineEdit
+var _tabs: TabContainer
+var _travel_page: Control
+var _saved_list: VBoxContainer
+var _place_name: LineEdit
+var _position_box: LineEdit
+var _travel_note: Label
+var _save_button: Button
 
 
 func _ready() -> void:
@@ -121,22 +133,134 @@ func _ready() -> void:
 	credits_tab.add_child(credits)
 
 
-## The Travel tab: jump to a town. The map there downloads the first time.
+## The Travel tab: save this spot, go back to saved places, type a position, or jump to
+## a town. The map there downloads the first time.
 func _add_travel_tab(tabs: TabContainer) -> void:
+	_tabs = tabs
+	var scroll := ScrollContainer.new()
+	scroll.name = "Travel"
+	scroll.custom_minimum_size = Vector2(0, 440)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(scroll)
+	_travel_page = scroll
 	var page := VBoxContainer.new()
-	page.name = "Travel"
-	tabs.add_child(page)
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(page)
+
+	_heading(page, "Save where you are")
+	var save_row := HBoxContainer.new()
+	page.add_child(save_row)
+	_place_name = LineEdit.new()
+	_place_name.placeholder_text = "Name (or leave empty to use the street name)"
+	_place_name.max_length = 40
+	_place_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_place_name.text_submitted.connect(func(_text: String) -> void: _on_save_place())
+	save_row.add_child(_place_name)
+	_save_button = _button(save_row, "Save", _on_save_place)
+
+	_heading(page, "My places")
+	_saved_list = VBoxContainer.new()
+	page.add_child(_saved_list)
+
+	_heading(page, "Go to a GPS position")
+	var go_row := HBoxContainer.new()
+	page.add_child(go_row)
+	_position_box = LineEdit.new()
+	_position_box.placeholder_text = "-43.31136, 172.57934"
+	_position_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_position_box.text_submitted.connect(func(_text: String) -> void: _on_go_to_position())
+	go_row.add_child(_position_box)
+	_button(go_row, "Go", _on_go_to_position)
+	_travel_note = Label.new()
+	_travel_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	page.add_child(_travel_note)
+
+	_heading(page, "Towns")
 	var note := Label.new()
-	note.text = "Pick a place. The first visit downloads its map (free), so it takes a moment."
+	note.text = "The first visit downloads the map (free), so it takes a moment."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.modulate = Color(1, 1, 1, 0.7)
 	page.add_child(note)
 	for place in Places.PLACES:
 		var label: String = place[0]
 		var lat: float = place[1]
 		var lon: float = place[2]
-		_button(page, label, func() -> void:
-			close()
-			travel_requested.emit(label, lat, lon))
+		_button(page, label, func() -> void: _go(label, lat, lon, Vector2.ZERO))
+	show_saved_places()
+
+
+func _heading(page: Node, text: String) -> void:
+	page.add_child(HSeparator.new())
+	var label := Label.new()
+	label.text = text
+	page.add_child(label)
+
+
+## Rebuilds the list of the player's places, and says "note" under the position box.
+func show_saved_places(note := "") -> void:
+	for row in _saved_list.get_children():
+		_saved_list.remove_child(row)
+		row.queue_free()
+	_travel_note.text = note
+	var places: Array = SavedPlaces.read()
+	if places.is_empty():
+		var empty := Label.new()
+		empty.text = "None yet. Press B while driving to save a spot."
+		empty.modulate = Color(1, 1, 1, 0.7)
+		_saved_list.add_child(empty)
+	for i in places.size():
+		var entry: Dictionary = places[i]
+		var row := HBoxContainer.new()
+		_saved_list.add_child(row)
+		var label := str(entry["name"])
+		var lat := float(entry["lat"])
+		var lon := float(entry["lon"])
+		var heading := Vector2(float(entry.get("heading_x", 0.0)),
+			float(entry.get("heading_z", 0.0)))
+		var go := _button(row, label, func() -> void: _go(label, lat, lon, heading))
+		go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		go.disabled = not driving
+		var delete := _button(row, "Delete", func() -> void: pass)
+		# Two presses, so that one slip does not lose a place.
+		var index: int = i
+		delete.pressed.connect(func() -> void:
+			if delete.text == "Delete":
+				delete.text = "Sure?"
+			else:
+				SavedPlaces.remove(index)
+				show_saved_places.call_deferred("Deleted %s." % label))
+
+
+## Opens the menu straight at the Travel tab.
+func open_travel() -> void:
+	open()
+	_tabs.current_tab = _tabs.get_tab_idx_from_control(_travel_page)
+
+
+func _go(label: String, lat: float, lon: float, heading: Vector2) -> void:
+	if not driving:
+		_travel_note.text = "Start driving first."
+		return
+	close()
+	travel_requested.emit(label, lat, lon, heading)
+
+
+func _on_save_place() -> void:
+	if not driving:
+		_travel_note.text = "Start driving first."
+		return
+	save_place_requested.emit(_place_name.text.strip_edges())
+	_place_name.text = ""
+	_place_name.release_focus()
+
+
+func _on_go_to_position() -> void:
+	var found: Array = SavedPlaces.parse_position(_position_box.text)
+	if found.is_empty():
+		_travel_note.text = "Type latitude then longitude in New Zealand, like -43.31136, 172.57934."
+		return
+	_position_box.release_focus()
+	_go("%.5f, %.5f" % [found[0], found[1]], found[0], found[1], Vector2.ZERO)
 
 
 ## The Sound tab: one slider for each kind of sound, remembered between games.
@@ -181,6 +305,8 @@ var _mouse_before := Input.MOUSE_MODE_VISIBLE
 func open() -> void:
 	_reset.disabled = not driving
 	_download_area.disabled = not driving
+	_save_button.disabled = not driving
+	show_saved_places()
 	visible = true
 	_mouse_before = Input.mouse_mode
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -202,6 +328,8 @@ func show_photo_settings(enabled: bool, has_key: bool) -> void:
 func close() -> void:
 	SoundSettings.save()
 	_photo_key.release_focus()
+	_place_name.release_focus()
+	_position_box.release_focus()
 	visible = false
 	get_tree().paused = false
 	Input.mouse_mode = _mouse_before
@@ -215,6 +343,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			close()
 		else:
 			open()
+		get_viewport().set_input_as_handled()
+	elif event.physical_keycode == KEY_P and driving:
+		if visible:
+			close()
+		else:
+			open_travel()
 		get_viewport().set_input_as_handled()
 	elif event.physical_keycode == KEY_F11:
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN

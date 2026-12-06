@@ -15,6 +15,8 @@ const BUCKET := 40.0
 ## [kind ("tuft" or "leaves"), group square] -> Array of Transform3D
 var groups: Dictionary = {}
 var count := 0
+## Tended corner gardens, where nothing wild grows: [middle, radius] (see street_edges.gd).
+var gardens: Array = []
 var _roads: Dictionary = {}  # Vector2i -> [[a, b, half width, way], ...]
 var _terrain
 var _inside := Rect2()
@@ -60,11 +62,11 @@ func plan(ways: Array, terrain, inside: Rect2) -> void:
 				for side in [1.0, -1.0]:
 					var out: Vector2 = across * side
 					# The crack where the road meets the footpath.
-					if random.randf() < 0.45 * AMOUNT:
+					if random.randf() < 0.2 * AMOUNT:
 						_add("tuft", middle + out * (half + random.randf_range(0.0, 0.2)),
-							number, random.randf_range(0.35, 0.8), random)
+							number, random.randf_range(0.3, 0.6), random)
 					# Weeds coming through the footpath.
-					if random.randf() < 0.18 * AMOUNT:
+					if random.randf() < 0.08 * AMOUNT:
 						_add("tuft", middle + out * (half + random.randf_range(0.4, 1.7))
 							+ along * random.randf_range(-0.6, 0.6), number,
 							random.randf_range(0.2, 0.5), random)
@@ -85,6 +87,9 @@ func _add(kind: String, spot: Vector2, own: int, size: float,
 	var turn := random.randf() * TAU
 	if not _inside.has_point(spot) or _on_other_road(spot, own) or _terrain.is_sea(spot):
 		return
+	for garden in gardens:
+		if spot.distance_to(garden[0]) < float(garden[1]):
+			return
 	# Leaves lie on the road surface; grass grows from the ground or the footpath.
 	var lift := 0.035 if kind == "leaves" else 0.02
 	var height: float = _terrain.road_height(spot) if kind == "leaves" else _terrain.height(spot)

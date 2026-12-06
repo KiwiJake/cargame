@@ -28,7 +28,7 @@ const SCRIPTS := [
 	"res://src/streaming/street_index.gd", "res://src/streaming/chunk_builder.gd",
 	"res://src/streaming/road_chunk.gd", "res://src/streaming/world_streamer.gd",
 	"res://src/import/pbf_reader.gd", "res://src/import/pbf_importer.gd",
-	"res://src/environment/atmosphere.gd", "res://src/buildings/building_builder.gd",
+	"res://src/environment/atmosphere.gd", "res://src/environment/climate.gd", "res://src/save/saved_places.gd", "res://src/buildings/building_builder.gd",
 	"res://src/terrain/elevation_tiles.gd", "res://src/terrain/elevation_sampler.gd",
 	"res://src/terrain/height_grid.gd", "res://src/terrain/far_builder.gd",
 	"res://src/terrain/elevation_downloader.gd",
@@ -39,6 +39,7 @@ const SCRIPTS := [
 	"res://src/fences/fence_planner.gd", "res://src/street/street_planner.gd",
 	"res://src/street/street_library.gd",
 	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
+	"res://src/roads/street_edges.gd",
 	"res://src/main.gd",
 ]
 const TEMP := "user://selftest"
@@ -101,7 +102,11 @@ func _ready() -> void:
 				_test_import, _test_buildings, _test_terrain, _test_detail, _test_structures,
 				_test_auto_download, _test_aerial_photos, _test_signs, _test_shops,
 				_test_street_life,
-				_test_fences_and_gps]:
+				_test_fences_and_gps,
+				_test_modern_house_and_roads,
+				_test_photo_house, _test_climate,
+				_test_saved_places,
+				_test_street_edges]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -325,7 +330,7 @@ func _test_street_life() -> bool:
 		for placed in nature.groups[key]:
 			lanes_clear = lanes_clear and absf(placed.origin.z - 500.0) > 4.0
 	_check(lanes_clear, "the driving lanes stay clear")
-	_check(load("res://src/nature/overgrowth_meshes.gd").make().size() == 2, "grass shapes are made")
+	_check(load("res://src/nature/overgrowth_meshes.gd").make().size() == 4, "grass and shrub shapes are made")
 	return true
 
 
@@ -366,6 +371,115 @@ func _test_fences_and_gps() -> bool:
 	_check(map.nearest_town(-43.5309, 172.6365) == "Christchurch", "GPS knows the nearest town")
 	var unit = load("res://src/gps/gps_unit.gd")
 	_check(unit != null and unit.can_instantiate(), "GPS unit loads")
+	return true
+
+
+## A modern house faces its street with a garage and driveway. Medians, a zebra's
+## beacons and a town distance sign are placed on test roads.
+func _test_modern_house_and_roads() -> bool:
+	var frame := FlatFrame.new()
+	var graph = load("res://src/roads/road_graph.gd").new()
+	graph.build([_road("residential", [1, 2], [Vector2(0, 500), Vector2(200, 500)])], frame)
+	var builder = load("res://src/buildings/building_builder.gd").new()
+	builder.set_roads(graph.ways)
+	var outline := PackedVector2Array([Vector2(50, 515), Vector2(66, 515), Vector2(66, 525),
+		Vector2(50, 525)])
+	var level := func(_point: Vector2) -> float: return 0.0
+	builder.add(outline, {"building": "house"}, 5, level, true)
+	_check(builder.modern_ids.has(5), "modern house is built")
+	_check(builder.driveways.size() == 1, "modern house has a driveway")
+	if builder.driveways.size() == 1:
+		var gate: Vector2 = builder.driveways[0][0]
+		_check(gate.y > 500.0 and gate.y < 515.0, "driveway runs from the house to the street")
+	var brick := false
+	var glass := false
+	for color in builder.colors:
+		brick = brick or absf(color.a - 0.75) < 0.01
+		glass = glass or absf(color.a - 0.25) < 0.01
+	_check(brick and glass, "modern house has brick walls and windows")
+
+	var data = load("res://src/map/map_data.gd").new()
+	data.signs.append({"id": 2, "kind": "crossing", "lat": 500.0, "lon": 100.0,
+		"tags": {"highway": "crossing", "crossing": "zebra"}})
+	var roads: Array = [
+		_road("primary", [1, 2, 3, 4], [Vector2(0, 500), Vector2(100, 500), Vector2(200, 500),
+			Vector2(400, 500)]),
+		_road("residential", [3, 5], [Vector2(200, 500), Vector2(200, 600)])]
+	var crossed = load("res://src/roads/road_graph.gd").new()
+	crossed.build(roads, frame)
+	var terrain = load("res://src/terrain/height_grid.gd").new()
+	terrain.setup(null, Callable())
+	var geo := func(point: Vector2) -> PackedFloat64Array:
+		return PackedFloat64Array([-43.3113 - point.y / 111320.0,
+			172.5793 + point.x / 81000.0])
+	var extras = load("res://src/roads/road_extras.gd").new()
+	extras.plan(data, crossed, frame, terrain, Rect2(0.0, 0.0, 1000.0, 1000.0), geo)
+	_check(extras.crossings == 1, "zebra crossing gets its beacons")
+	_check(extras.islands > 0 and not extras.road.is_empty(), "raised medians are built")
+	var towns := "\n".join(extras.towns_ahead(Vector2.ZERO, Vector2(0, 1)))
+	_check(towns.contains("Christchurch  25 km"), "distance sign names Christchurch")
+	return true
+
+
+## The house chosen with M: it faces the viewer, and its driveway runs to the street.
+func _test_photo_house() -> bool:
+	var frame := FlatFrame.new()
+	var graph = load("res://src/roads/road_graph.gd").new()
+	graph.build([_road("residential", [1, 2], [Vector2(0, 500), Vector2(200, 500)])], frame)
+	var builder = load("res://src/buildings/building_builder.gd").new()
+	builder.set_roads(graph.ways)
+	var outline := PackedVector2Array([Vector2(50, 515), Vector2(68, 515), Vector2(68, 526),
+		Vector2(50, 526)])
+	var level := func(_point: Vector2) -> float: return 0.0
+	builder.add(outline, {"building": "house"}, 9, level, false, Vector2(59, 500))
+	_check(builder.modern_ids.has(9), "photo house is built")
+	_check(builder.driveways.size() == 1, "photo house has a driveway")
+	if builder.driveways.size() == 1:
+		var gate: Vector2 = builder.driveways[0][0]
+		_check(gate.y > 500.0 and gate.y < 515.0, "photo house driveway faces the viewer")
+	return true
+
+
+## New Zealand's seasons fall in the right months, and weather changes sensibly.
+func _test_climate() -> bool:
+	var climate = load("res://src/environment/climate.gd")
+	_check(climate.season_index(climate.year_day_of(12, 6)) == 0, "December is summer")
+	_check(climate.season_index(climate.year_day_of(4, 15)) == 1, "April is autumn")
+	_check(climate.season_index(climate.year_day_of(7, 15)) == 2, "July is winter")
+	_check(climate.season_index(climate.year_day_of(10, 15)) == 3, "October is spring")
+	var always_one := true
+	for day in range(0, 365, 5):
+		var total := 0.0
+		for share in climate.weights(float(day)):
+			total += share
+		always_one = always_one and absf(total - 1.0) < 0.001
+	_check(always_one, "season shares always add up to one")
+	_check(climate.seasonal(climate.SUNSET, climate.middle_of(0))
+		> climate.seasonal(climate.SUNSET, climate.middle_of(2)), "summer evenings are longer")
+	var sensible := true
+	for step in 100:
+		var kind: int = climate.next_weather(0, 14.0, climate.CLEAR, step / 100.0)
+		sensible = sensible and kind != climate.CLEAR and kind != climate.FOG
+	_check(sensible, "weather changes, with no fog in the afternoon")
+	return true
+
+
+## Places for fast travel are kept, named without clashes and removed.
+func _test_saved_places() -> bool:
+	var places = load("res://src/save/saved_places.gd")
+	var path := TEMP + "/places.json"
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	_check(places.read(path).is_empty(), "no saved places to begin with")
+	_check(places.add("Maple Place", -43.31136, 172.57934, Vector2(0, 1), path), "place is saved")
+	var kept: Array = places.read(path)
+	_check(kept.size() == 1 and absf(float(kept[0]["lat"]) + 43.31136) < 0.000001,
+		"saved place keeps its position")
+	_check(places.free_name("Maple Place", path) == "Maple Place 2", "second name does not clash")
+	_check(places.remove(0, path) and places.read(path).is_empty(), "place is deleted")
+	_check(places.parse_position("-43.31136, 172.57934").size() == 2, "GPS position is understood")
+	_check(places.parse_position("51.5, -0.1").is_empty(), "outside New Zealand is refused")
+	_check(places.parse_position("hello").is_empty(), "other text is refused")
 	return true
 
 
@@ -1579,3 +1693,38 @@ func _report() -> void:
 	add_child(label)
 	if DisplayServer.get_name() == "headless":
 		get_tree().quit(0 if _failures.is_empty() else 1)
+
+
+func _test_street_edges() -> bool:
+	# A crossroads of two wide town streets: four corners, kerbs and cycle lanes.
+	var graph = load("res://src/roads/road_graph.gd").new()
+	var script = load("res://src/roads/street_edges.gd")
+	var main := {"kind": "secondary", "name": "Main", "tags": {"maxspeed": "50"},
+		"width": 12.0, "points": PackedVector2Array([Vector2(-80, 0), Vector2.ZERO, Vector2(80, 0)]),
+		"ids": PackedInt64Array([1, 2, 3])}
+	var side := {"kind": "residential", "name": "Side", "tags": {}, "width": 9.5,
+		"points": PackedVector2Array([Vector2(0, -80), Vector2.ZERO, Vector2(0, 80)]),
+		"ids": PackedInt64Array([4, 2, 5])}
+	graph.ways.assign([main, side])
+	for way in graph.ways:
+		for i in way["ids"].size():
+			graph._add_node(way["ids"][i], way["points"][i])
+			if i > 0:
+				graph._connect(way["ids"][i - 1], way["ids"][i], way["width"] * 0.5)
+	var flat = load("res://src/terrain/height_grid.gd").new()
+	flat.flat = true
+	var edges = script.new()
+	edges.setup(graph.ways, [], flat, Rect2(-100, -100, 200, 200))
+	edges.plan_corners(graph)
+	_check(edges.corners == 4 and edges.gardens.size() >= 4, "four garden corners: %d" % edges.corners)
+	edges.plan_streets(graph, [])
+	_check(not edges.vertices.is_empty() and not edges.shrubs.is_empty(), "kerbs and shrubs made")
+	_check(script.bike_width(main) >= 1.2, "main street has cycle lanes")
+	_check(script.bike_width(side) == 0.0, "side street has none")
+	var in_lanes := false
+	for key in edges.shrubs:
+		for placed in edges.shrubs[key]:
+			var at := Vector2(placed.origin.x, placed.origin.z)
+			in_lanes = in_lanes or absf(at.y) < 6.0 or absf(at.x) < 4.75
+	_check(not in_lanes, "no shrubs on the road")
+	return true

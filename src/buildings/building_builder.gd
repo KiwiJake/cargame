@@ -5,6 +5,10 @@ extends RefCounted
 ## Landmarks gain their detail from "Simple 3D Buildings" tags: separate parts,
 ## roof shapes (spires, domes), colours and materials.
 
+## Newer houses, in the areas listed in config/house_styles.json.
+const ModernHouse = preload("res://src/buildings/modern_house.gd")
+## A script that fails to load here only leaves the chosen house looking ordinary.
+const PHOTO_HOUSE := "res://src/buildings/maple_house.gd"
 const HOUSE_TYPES := ["house", "detached", "semidetached_house", "residential",
 	"bungalow", "cabin", "terrace", "farm"]
 const SHED_TYPES := ["garage", "garages", "shed", "carport", "hut", "greenhouse", "roof"]
@@ -61,9 +65,20 @@ var uv2s := PackedVector2Array()
 var solid := PackedVector3Array()
 var count := 0
 var _road_buckets: Dictionary = {}
+## Streets for turning modern houses to face them: [[a, b, half width], ...].
+var _streets: Array = []
+## Garage driveways of modern houses: [point near the front of the section, inwards].
+var driveways: Array = []
+## Map ids of the buildings drawn as modern houses.
+var modern_ids: Dictionary = {}
 ## Finished buildings, so that raised parts can be stood on them.
 var _stood: Dictionary = {}  # Vector2i -> [[outline, wall top], ...]
 var _faces: Dictionary = {}  # Vector2i -> [[a, b, bottom, top, level], ...]
+
+
+## One corner of a wall the car can hit (used by modern_house.gd).
+func add_solid(corner: Vector3) -> void:
+	solid.append(corner)
 
 
 ## Call before add(): roads that pass through a building leave an opening.
@@ -71,6 +86,10 @@ var _faces: Dictionary = {}  # Vector2i -> [[a, b, bottom, top, level], ...]
 func set_roads(ways: Array) -> void:
 	for way in ways:
 		var tags: Dictionary = way["tags"]
+		if way["kind"] != "service":
+			var line: PackedVector2Array = way["points"]
+			for i in range(1, line.size()):
+				_streets.append([line[i - 1], line[i], float(way.get("width", 8.0)) * 0.5])
 		if way["kind"] == "service" and str(tags.get("tunnel", "")) != "building_passage" \
 				and str(tags.get("covered", "")) != "yes":
 			continue
@@ -89,7 +108,8 @@ func set_roads(ways: Array) -> void:
 
 ## Adds one building. "outline" is its footprint on the ground plane and
 ## "ground" returns the ground height under a point.
-func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callable) -> void:
+func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callable,
+		modern := false, chosen_from := Vector2.INF) -> void:
 	var points := _clean(outline)
 	if points.size() < 3:
 		return
@@ -106,6 +126,10 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 	var house := not shed and not part \
 		and (HOUSE_TYPES.has(kind) or (kind == "yes" and area < HOUSE_AREA))
 	var pick := absi(hash(id))
+	# A bigger house with its garage can pass the usual size for "yes".
+	modern = modern and (house or (kind == "yes" and area < 450.0)) and not part \
+		and area >= 70.0 and not tags.has("name") and not tags.has("shop") \
+		and not tags.has("amenity") and _number(tags.get("building:levels", "")) <= 1.0
 
 	var box := _smallest_box(points)
 	var shape := str(tags.get("roof:shape", ""))
@@ -173,6 +197,25 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 	# Alpha tells the shader to draw windows.
 	wall_color.a = 0.0 if shed or tower != "" \
 		or kind in ["church", "cathedral", "roof", "stadium"] else 1.0
+	var near: Array = []
+	if modern or chosen_from.is_finite():
+		for street in _streets:
+			if Geometry2D.get_closest_point_to_segment(middle, street[0], street[1]) \
+					.distance_to(middle) < 60.0:
+				near.append(street)
+	# The house the player chose with M, modelled from their photos.
+	if chosen_from.is_finite():
+		var photo_script = load(PHOTO_HOUSE)
+		if photo_script != null and photo_script.can_instantiate():
+			photo_script.new().build_photo(self, box, chosen_from, ground, near)
+			modern_ids[id] = true
+			count += 1
+			return
+	if modern:
+		ModernHouse.new().build(self, points, box, base, high, pick, ground, near)
+		modern_ids[id] = true
+		count += 1
+		return
 	var level := _claim_walls(points, base, top)
 	var drawn := points
 	if level > 0:

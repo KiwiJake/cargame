@@ -33,7 +33,8 @@ func _init() -> void:
 func show_position(chunks: Array, here: Vector2, forward: Vector2, speed_kmh: float,
 		street: String, geo: PackedFloat64Array, north: Vector2) -> void:
 	var scale_now := lerpf(SCALE_SLOW, SCALE_FAST, clampf((speed_kmh - 20.0) / 80.0, 0.0, 1.0))
-	var reach := SIZE.length() / scale_now
+	# Only roads that can land on the screen: the far corners are about 340 pixels from the arrow.
+	var reach := 340.0 / scale_now
 	var window := Rect2(here - Vector2.ONE * reach, Vector2.ONE * reach * 2.0)
 	_roads = []
 	var seen: Dictionary = {}
@@ -129,9 +130,9 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	draw_rect(Rect2(Vector2.ZERO, SIZE), Color(0.13, 0.17, 0.21))
 	for road in _roads:
-		draw_polyline(road[0], Color(0.05, 0.07, 0.09), float(road[2]) + 3.0, true)
+		draw_polyline(road[0], Color(0.05, 0.07, 0.09), float(road[2]) + 3.0, false)
 	for road in _roads:
-		draw_polyline(road[0], road[1], maxf(float(road[2]), 2.0), true)
+		draw_polyline(road[0], road[1], maxf(float(road[2]), 2.0), false)
 	_draw_names(font)
 	# The car: an arrow pointing up.
 	var arrow := PackedVector2Array([ANCHOR + Vector2(0, -17), ANCHOR + Vector2(13, 13),

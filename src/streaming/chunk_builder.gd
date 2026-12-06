@@ -22,7 +22,15 @@ const SHOP_PLANNER := "res://src/shops/shop_planner.gd"
 const LAMP_PLANNER := "res://src/lamps/lamp_planner.gd"
 const FENCE_PLANNER := "res://src/fences/fence_planner.gd"
 const STREET_PLANNER := "res://src/street/street_planner.gd"
+const NATURE_PLANNER := "res://src/nature/overgrowth_planner.gd"
 const SIGNAL_PLANNER := "res://src/signals/signal_planner.gd"
+
+
+## Areas where houses are drawn in the newer style.
+const STYLE_FILE := "res://config/house_styles.json"
+const ROAD_EXTRAS := "res://src/roads/road_extras.gd"
+const STREET_EDGES := "res://src/roads/street_edges.gd"
+const MyHouses = preload("res://src/buildings/my_houses.gd")
 
 
 ## Looks like a world frame to the road code, but measures from a cell corner.
@@ -105,10 +113,11 @@ func _build(data) -> Dictionary:
 	for tile in builder.tiles.values():
 		road_tiles.append({"road": terrain.drape(PackedVector3Array(tile["road"])),
 			"marks": terrain.drape(PackedVector3Array(tile["marks"])),
-			"path": terrain.drape(PackedVector3Array(tile["path"]))})
+			"path": _not_steep(terrain.drape(PackedVector3Array(tile["path"])))})
 
 	var buildings = Buildings.new()
 	buildings.set_roads(ground_graph.ways)
+	var modern_areas: Array = _modern_areas()
 	var planter = Planter.new()
 	planter.setup(inside, terrain.height)
 	for way in graph.ways:
@@ -129,6 +138,7 @@ func _build(data) -> Dictionary:
 		planter.keep_out_of(outline)
 		if feature["tags"].has("building:part"):
 			parts.append(middle)
+	var chosen := _chosen_houses(outlines, local, inside)
 	# Lowest first, so that a raised part finds what it stands on.
 	var from_ground: Array = outlines.duplicate()
 	from_ground.sort_custom(func(first: Array, second: Array) -> bool:
@@ -139,7 +149,9 @@ func _build(data) -> Dictionary:
 		# that is drawn again as separate parts is left to those parts.
 		if inside.has_point(item[1]) \
 				and (tags.has("building:part") or not _has_part(item[0], parts)):
-			buildings.add(item[0], tags, item[2]["id"], terrain.height)
+			buildings.add(item[0], tags, item[2]["id"], terrain.height,
+				_in_areas(item[2]["coords"], modern_areas),
+				chosen.get(item[2]["id"], Vector2.INF))
 
 	# Single trees first, so a crowded wood never pushes them out.
 	for i in range(0, data.trees.size() - 1, 2):
@@ -217,6 +229,15 @@ func _build(data) -> Dictionary:
 		street.setup(ground_graph.ways, outlines, terrain, inside)
 		street.plan_stops(data, local)
 
+	# Kerbs, corner gardens and cycle lanes, with the same safety. Corners are planned
+	# before the fences, so that fences leave room for the gardens.
+	var edges = null
+	var edges_script = load(STREET_EDGES)
+	if edges_script != null and edges_script.can_instantiate():
+		edges = edges_script.new()
+		edges.setup(ground_graph.ways, outlines, terrain, inside)
+		edges.plan_corners(ground_graph)
+
 	# Front fences, with the same safety.
 	var front_fences: Dictionary = {}
 	var driveways: Array = []
@@ -224,7 +245,13 @@ func _build(data) -> Dictionary:
 	if fence_script != null and fence_script.can_instantiate():
 		var fences = fence_script.new()
 		if street != null:
-			fences.keep_clear = street.stop_spots
+			fences.keep_clear = street.stop_spots.duplicate()
+		if edges != null:
+			for garden in edges.gardens:
+				fences.keep_clear.append(garden[0])
+		# Modern houses have their own driveway and an open front.
+		fences.given_driveways = buildings.driveways
+		fences.open_fronts = buildings.modern_ids
 		fences.plan(ground_graph.ways, outlines, terrain, inside)
 		if not fences.is_empty():
 			front_fences = {"groups": fences.groups, "solid": fences.solid}
@@ -245,7 +272,37 @@ func _build(data) -> Dictionary:
 			street_life = {"cars": street.cars, "items": street.items, "blocks": street.blocks,
 				"labels": street.labels}
 
-	return {"error": "", "street": street_life, "fences": front_fences, "graph": graph, "signals": traffic_lights, "shops": shop_boards, "lamps": street_lamps, "tiles": road_tiles, "streets": streets,
+	# Nature taking over, with the same safety.
+	var overgrowth: Dictionary = {}
+	var nature_script = load(NATURE_PLANNER)
+	if nature_script != null and nature_script.can_instantiate():
+		var nature = nature_script.new()
+		if edges != null:
+			nature.gardens = edges.gardens
+		nature.plan(ground_graph.ways, terrain, inside)
+		overgrowth = nature.groups
+
+	# Raised medians, crossing beacons and distance signs, with the same safety.
+	var extras: Dictionary = {}
+	var extras_script = load(ROAD_EXTRAS)
+	if extras_script != null and extras_script.can_instantiate():
+		var roads_plus = extras_script.new()
+		roads_plus.plan(data, ground_graph, local, terrain, inside, _geo_of)
+		if not roads_plus.paint.is_empty():
+			road_tiles.append({"road": PackedVector3Array(),
+				"marks": terrain.drape(roads_plus.paint), "path": PackedVector3Array()})
+		extras = roads_plus.result()
+
+	if edges != null:
+		edges.plan_streets(ground_graph, driveways)
+		road_tiles.append({"road": terrain.drape(PackedVector3Array(edges.road)),
+			"marks": terrain.drape(PackedVector3Array(edges.paint)),
+			"path": _not_steep(terrain.drape(PackedVector3Array(edges.path)))})
+		extras = _with_edges(extras, edges, terrain)
+		for key in edges.shrubs:
+			overgrowth[key] = edges.shrubs[key]
+
+	return {"error": "", "extras": extras, "overgrowth": overgrowth, "street": street_life, "fences": front_fences, "graph": graph, "signals": traffic_lights, "shops": shop_boards, "lamps": street_lamps, "tiles": road_tiles, "streets": streets,
 		"signs": planned_signs, "sign_walls": sign_walls,
 		"water": _water(data, local, inside, terrain),
 		"terrain": terrain, "ground": ground,
@@ -256,6 +313,43 @@ func _build(data) -> Dictionary:
 		"buildings": buildings.mesh_arrays(), "walls": buildings.solid,
 		"building_count": buildings.count,
 		"trees": planter.placed, "trunks": planter.solid}
+
+
+## Drops footpath triangles lying on a steep bank (a road cut into a hillside has the ground
+## rising right beside it, and a path draped over that would climb the bank like a ramp).
+## Roads and paths on the level never come near this slope.
+static func _not_steep(vertices: PackedVector3Array) -> PackedVector3Array:
+	var kept := PackedVector3Array()
+	for t in range(0, vertices.size() - 2, 3):
+		var normal := (vertices[t + 1] - vertices[t]).cross(vertices[t + 2] - vertices[t])
+		var flat := Vector2(normal.x, normal.z).length()
+		if flat <= 0.45 * absf(normal.y):
+			kept.append(vertices[t])
+			kept.append(vertices[t + 1])
+			kept.append(vertices[t + 2])
+	return kept
+
+
+## Adds the kerbs and flat street details to the road extras, which share one mesh.
+static func _with_edges(extras: Dictionary, edges, terrain) -> Dictionary:
+	var vertices: PackedVector3Array = extras.get("vertices", PackedVector3Array())
+	var normals: PackedVector3Array = extras.get("normals", PackedVector3Array())
+	var colors: PackedColorArray = extras.get("colors", PackedColorArray())
+	vertices.append_array(edges.vertices)
+	normals.append_array(edges.normals)
+	colors.append_array(edges.colors)
+	for colour in edges.flat_layers:
+		var laid: PackedVector3Array = _not_steep(
+			terrain.drape(PackedVector3Array(edges.flat_layers[colour])))
+		for point in laid:
+			vertices.append(point)
+			normals.append(Vector3.UP)
+			colors.append(colour)
+	if vertices.is_empty():
+		return extras
+	return {"vertices": vertices, "normals": normals, "colors": colors,
+		"road": extras.get("road", PackedVector3Array()),
+		"solid": extras.get("solid", PackedVector3Array()), "labels": extras.get("labels", [])}
 
 
 ## Rivers and canals lie level in their channels; other water follows the ground.
@@ -315,6 +409,59 @@ static func _points(feature: Dictionary, local) -> PackedVector2Array:
 		var world: Vector3 = local.to_world(coords[i], coords[i + 1])
 		points.append(Vector2(world.x, world.z))
 	return points
+
+
+## Building id -> where the player stood, for houses chosen with M in this cell.
+static func _chosen_houses(outlines: Array, local, inside: Rect2) -> Dictionary:
+	var chosen: Dictionary = {}
+	for entry in MyHouses.read():
+		var spot: Vector3 = local.to_world(float(entry["lat"]), float(entry["lon"]))
+		var from: Vector3 = local.to_world(float(entry["from_lat"]), float(entry["from_lon"]))
+		var point := Vector2(spot.x, spot.z)
+		var best := 2.5
+		var found = null
+		for item in outlines:
+			var outline: PackedVector2Array = item[0]
+			if not inside.has_point(item[1]) or outline.size() < 3:
+				continue
+			var gap := INF
+			if Geometry2D.is_point_in_polygon(point, outline):
+				gap = 0.0
+			else:
+				for i in outline.size():
+					var closest := Geometry2D.get_closest_point_to_segment(point, outline[i],
+						outline[(i + 1) % outline.size()])
+					gap = minf(gap, closest.distance_to(point))
+			if gap < best:
+				best = gap
+				found = item[2]["id"]
+		if found != null:
+			chosen[found] = Vector2(from.x, from.z)
+	return chosen
+
+
+## [[lat, lon, radius in metres], ...] from the style file; empty without it.
+static func _modern_areas() -> Array:
+	var areas: Array = []
+	if not FileAccess.file_exists(STYLE_FILE):
+		return areas
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(STYLE_FILE))
+	if parsed is Dictionary:
+		for entry in parsed.get("modern", []):
+			areas.append([float(entry["lat"]), float(entry["lon"]), float(entry["radius"])])
+	return areas
+
+
+## True if the outline's first corner [lat, lon] is inside one of the areas.
+static func _in_areas(coords: PackedFloat64Array, areas: Array) -> bool:
+	if coords.size() < 2:
+		return false
+	for area in areas:
+		var north := (coords[0] - float(area[0])) * 111320.0
+		var east := (coords[1] - float(area[1])) * 111320.0 * cos(deg_to_rad(coords[0]))
+		if Vector2(east, north).length() < float(area[2]):
+			return true
+	return false
 
 
 ## Roughly how high above the ground a building's walls begin.

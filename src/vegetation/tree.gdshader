@@ -3,9 +3,15 @@ shader_type spatial;
 render_mode cull_disabled, specular_schlick_ggx;
 
 uniform vec3 sun_direction = vec3(0.45, 0.68, -0.58);
+// How much of each season shows.
+uniform float autumn : hint_range(0.0, 1.0) = 0.0;
+uniform float winter : hint_range(0.0, 1.0) = 0.0;
+uniform float spring : hint_range(0.0, 1.0) = 0.0;
 
 varying float tint;
 varying vec3 crown;
+// 0 to 1 for each tree, from where it stands: decides which ones lose their leaves.
+varying float breed;
 
 float hash3(vec3 p) {
 	p = fract(p * 0.3183099 + 0.1);
@@ -33,14 +39,35 @@ void vertex() {
 	VERTEX.x += sin(TIME * 1.4 + phase) * bend;
 	VERTEX.z += cos(TIME * 1.1 + phase) * bend * 0.6;
 	tint = fract(float(INSTANCE_ID) * 0.6180339 + root.x * 0.001);
+	// Repeats every 100 m, so moving the world back to zero changes nothing.
+	vec2 place = floor(mod(root.xz, vec2(100.0)));
+	breed = fract(place.x * 0.1731 + place.y * 0.3917);
 }
 
 void fragment() {
 	vec3 color = COLOR.rgb;
-	if (color.g > color.r) {
+	bool leaf = color.g > color.r;
+	if (leaf) {
 		color *= mix(vec3(0.82, 0.88, 0.80), vec3(1.25, 1.15, 0.95), tint);
+		// A bit over half the trees are the kind that change with the seasons.
+		if (breed > 0.45) {
+			vec3 turned = mix(vec3(0.82, 0.56, 0.10), vec3(0.68, 0.22, 0.08),
+				fract(breed * 7.31)) * (0.55 + color.g);
+			color = mix(color, turned, autumn);
+			color = mix(color, vec3(0.34, 0.27, 0.21), winter);
+			color *= mix(vec3(1.0), vec3(1.15, 1.28, 0.80), spring);
+			if (breed > 0.90 && value_noise(crown * 3.7) > 0.52) {
+				color = mix(color, vec3(0.96, 0.76, 0.82), spring);
+			}
+			// Winter: most of the leaves are gone.
+			if (value_noise(crown * 6.0) < winter * 0.62) {
+				discard;
+			}
+		} else {
+			color *= 1.0 - 0.15 * winter;
+		}
 	}
-	if (color.g > color.r) {
+	if (leaf) {
 		// Clumps of leaves: light and dark patches, and a rough surface for the sun.
 		// Faded out with distance so that far trees do not shimmer.
 		float near = 1.0 - smoothstep(40.0, 160.0, length(VERTEX));

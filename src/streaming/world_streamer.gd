@@ -612,6 +612,14 @@ func _create_ground() -> void:
 	load("res://src/street/street_planner.gd")  # Ready before the worker thread needs it.
 	if street_library != null and street_library.can_instantiate():
 		_materials["street"] = street_library.load_meshes()
+	# Grass and leaves, loaded with load() in the same way.
+	var nature = load("res://src/nature/overgrowth_meshes.gd")
+	load("res://src/nature/overgrowth_planner.gd")  # Ready before the worker thread needs it.
+	if nature != null and nature.can_instantiate():
+		var growth: Dictionary = nature.make()
+		_materials["overgrowth"] = growth
+		if growth.has("tuft"):
+			_materials["overgrowth_paint"] = growth["tuft"].surface_get_material(0)
 	# Front fences, loaded with load() so a fault only removes them.
 	var fence_shader = load("res://src/fences/fence.gdshader")
 	if fence_shader != null:
@@ -695,6 +703,7 @@ func apply_sky(state: Dictionary) -> void:
 
 
 func _push_sky() -> void:
+	_push_season()
 	var night: float = _sky.get("night", 0.0)
 	var wet: float = _sky.get("wet", 0.0)
 	for part in ["terrain", "far"]:
@@ -707,9 +716,24 @@ func _push_sky() -> void:
 	for part in _materials:
 		if str(part).begins_with("lens_"):
 			_materials[part].set_shader_parameter("night", night)
-	for part in ["asphalt", "paint", "path", "fences"]:
+	for part in ["asphalt", "paint", "path", "fences", "overgrowth_paint"]:
 		if _materials.has(part) and _materials[part] is ShaderMaterial:
 			_materials[part].set_shader_parameter("wet", wet)
+
+
+## Season colours for the ground, the long grass and the trees.
+func _push_season() -> void:
+	var painted: Array = [_materials["terrain"], _materials["far"]]
+	if _materials.has("overgrowth_paint"):
+		painted.append(_materials["overgrowth_paint"])
+	for part in ["trees", "trees_near"]:
+		for mesh in _materials.get(part, []):
+			if mesh is Mesh and mesh.get_surface_count() > 0:
+				painted.append(mesh.surface_get_material(0))
+	for material in painted:
+		if material is ShaderMaterial:
+			for season in ["summer", "autumn", "winter", "spring", "frost"]:
+				material.set_shader_parameter(season, _sky.get(season, 0.0))
 
 
 func _lens_material(shader: Shader, kind: int, group: int) -> ShaderMaterial:

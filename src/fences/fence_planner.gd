@@ -59,6 +59,9 @@ var count := 0
 ## How many of the pieces are along the front, and how many between houses.
 var front_count := 0
 var boundary_count := 0
+## Set before plan(): driveways already built, and house ids with nothing along the front.
+var given_driveways: Array = []
+var open_fronts: Dictionary = {}
 ## Where each driveway gap is: [point on the fence line, direction away from the road].
 var driveways: Array = []
 ## Set before plan(): no fence beside these points (bus stops).
@@ -91,7 +94,7 @@ func plan(ways: Array, outlines: Array, terrain, inside: Rect2) -> void:
 	_walls = {}
 	_terrain = terrain
 	_inside = inside
-	driveways = []
+	driveways = given_driveways.duplicate()
 	var lines: Array = []  # Per way: distance along it at each point.
 	for number in ways.size():
 		var way: Dictionary = ways[number]
@@ -181,7 +184,8 @@ func _claim(outline: PackedVector2Array, middle: Vector2, feature: Dictionary,
 		"back": back, "left": offset + low - 3.0, "right": offset + high + 3.0, "pick": pick})
 	# Most fronts are open. The others get a hedge or a low wall.
 	@warning_ignore("integer_division")
-	var style: int = [3, 4, 5, 6][(pick / 11) % 4] if pick % FRONT_ONE_IN == 0 else -1
+	var style: int = [3, 4, 5, 6][(pick / 11) % 4] if pick % FRONT_ONE_IN == 0 \
+		and not open_fronts.has(int(feature["id"])) else -1
 	var from := offset + low - 3.0
 	var to := offset + high + 3.0
 	# A driveway gap beside the house, at one end or the other.
@@ -191,7 +195,7 @@ func _claim(outline: PackedVector2Array, middle: Vector2, feature: Dictionary,
 	var gap_to := gap_from + 3.2
 	var length: float = lines[found][lines[found].size() - 1]
 	var gate_at: float = gap_from + 1.6
-	if pick % 5 != 0 and gate_at > 0.0 and gate_at < length:
+	if pick % 5 != 0 and not open_fronts.has(int(feature["id"])) and gate_at > 0.0 and gate_at < length:
 		var gate := _beside(ways[found]["points"], lines[found], gate_at, (half + SETBACK) * side)
 		if _inside.has_point(gate) and not _near_road(gate):
 			driveways.append([gate, across * float(side)])

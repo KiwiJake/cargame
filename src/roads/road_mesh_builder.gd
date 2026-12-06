@@ -174,19 +174,8 @@ func _add_zebra(graph, node: Dictionary) -> void:
 ## Concrete footpaths on both sides of town streets, stopping short of junctions. They are
 ## flat and part of the picture only (the car can drive over them).
 func _add_footpaths(graph, way: Dictionary) -> void:
-	var kind: String = way["kind"]
-	var tags: Dictionary = way["tags"]
 	var width: float = way["width"]
-	if not kind in PATH_KINDS or width < 5.5:
-		return
-	if str(tags.get("sidewalk", "")) in ["no", "none"] \
-			or str(tags.get("junction", "")) in ["roundabout", "circular"]:
-		return
-	var town := kind in ["residential", "living_street"] or str(tags.get("lit", "")) == "yes"
-	var limit := int(str(tags.get("maxspeed", "")).to_int())
-	if limit > 0 and limit <= 60:
-		town = true
-	if limit > 60 or not town:
+	if not has_footpaths(way):
 		return
 	var points: PackedVector2Array = way["points"]
 	var ids: PackedInt64Array = way["ids"]
@@ -205,6 +194,22 @@ func _add_footpaths(graph, way: Dictionary) -> void:
 				_add_offset_line(path, -middle, PATH_WIDTH * 0.5, "path", PATH_Y)
 				_add_offset_line(path, middle, PATH_WIDTH * 0.5, "path", PATH_Y)
 			start = i
+
+
+## True for town streets, which have footpaths (and kerbs, see street_edges.gd).
+static func has_footpaths(way: Dictionary) -> bool:
+	var kind: String = way["kind"]
+	var tags: Dictionary = way["tags"]
+	if not kind in PATH_KINDS or float(way["width"]) < 5.5:
+		return false
+	if str(tags.get("sidewalk", "")) in ["no", "none"] \
+			or str(tags.get("junction", "")) in ["roundabout", "circular"]:
+		return false
+	var town := kind in ["residential", "living_street"] or str(tags.get("lit", "")) == "yes"
+	var limit := int(str(tags.get("maxspeed", "")).to_int())
+	if limit > 0 and limit <= 60:
+		town = true
+	return town and limit <= 60
 
 
 func _clearance(graph, id: int) -> float:

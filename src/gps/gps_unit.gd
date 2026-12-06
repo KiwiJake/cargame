@@ -6,7 +6,8 @@ extends Node3D
 const GpsMap = preload("res://src/gps/gps_map.gd")
 
 const SCREEN := Vector2(0.23, 0.14375)  # Metres; the same shape as the picture.
-const UPDATE_EVERY := 0.1
+## Redrawing the map costs a visible hitch, so it is done 5 times a second, not 10.
+const UPDATE_EVERY := 0.2
 ## Where it sits, measured from the driver's eyes: ahead, lower and towards the middle.
 const FROM_EYES := Vector3(-0.375, -0.18, -0.82)
 

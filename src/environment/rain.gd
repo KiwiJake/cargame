@@ -64,6 +64,11 @@ func set_clear_zone(radius: float) -> void:
 	_motion.emission_ring_inner_radius = minf(radius, 15.0)
 
 
+## Wind slants the rain. 0 = still, 1 = strong.
+func set_wind(wind: float) -> void:
+	_motion.direction = Vector3(0.04 + 0.28 * wind, -1.0, 0.02 + 0.08 * wind)
+
+
 ## Streaks are drawn without lighting, so they would glow white at night. 1 = day, 0 = night.
 func set_daylight(daylight: float) -> void:
 	var shade := lerpf(0.22, 1.0, daylight)

@@ -56,7 +56,7 @@ void fragment() {
 	float style = building_style;
 	// 1 on plain wall, 0 on glass, frames and doors, which do not weather like paint.
 	float bare = 1.0;
-	if (COLOR.a > 0.5 && UV.x > 0.0 && UV.x < UV2.x && UV.y > 0.0 && UV.y < floors * 2.8) {
+	if (COLOR.a > 0.9 && UV.x > 0.0 && UV.x < UV2.x && UV.y > 0.0 && UV.y < floors * 2.8) {
 		vec2 bay = vec2(fract(UV.x / 3.0), fract(UV.y / 2.8));
 		// Each window is a little different: glass tone, curtains and blinds.
 		vec2 which = vec2(floor(UV.x / 3.0), floor(UV.y / 2.8));
@@ -222,7 +222,26 @@ void fragment() {
 	}
 	vec3 n = normalize(world_normal);
 	bool is_wall = abs(n.y) < 0.3;
-	if (is_wall && UV.y > 0.0) {
+	// Modern houses (see modern_house.gd): alpha 0.75 brick, 0.25 glass, 0.15 plain.
+	bool modern_brick = COLOR.a > 0.6 && COLOR.a < 0.9;
+	if (COLOR.a > 0.2 && COLOR.a < 0.3) {
+		color = mix(color, vec3(0.36, 0.45, 0.55),
+			0.5 * smoothstep(0.35, 0.8, value_noise(local_position.xy * 0.9 + local_position.z)));
+		glass = 1.0;
+	} else if (COLOR.a > 0.1 && COLOR.a < 0.2) {
+		float grain = value_noise(local_position.xz * 7.0 + local_position.y * 5.0);
+		color *= 0.88 + 0.24 * grain;
+	} else if (modern_brick && is_wall && UV.y > 0.0) {
+		// Long pale bricks with light mortar, kept fresh-looking.
+		float fade = 1.0 - smoothstep(0.1, 0.35, fwidth(UV.y) * 9.0);
+		float course = floor(UV.y / 0.09);
+		float across = UV.x / 0.28 + 0.5 * mod(course, 2.0);
+		float row = fract(UV.y / 0.09);
+		float mortar = smoothstep(0.0, 0.14, row) * (1.0 - smoothstep(0.86, 1.0, row))
+			* smoothstep(0.0, 0.05, fract(across)) * (1.0 - smoothstep(0.95, 1.0, fract(across)));
+		vec3 brick = color * (0.90 + 0.20 * hash21(vec2(floor(across), course)));
+		color = mix(color, mix(vec3(0.80, 0.77, 0.70), brick, mortar), fade);
+	} else if (is_wall && UV.y > 0.0) {
 		// Wall surface: brick courses on red walls, weatherboards on the rest.
 		float fade = 1.0 - smoothstep(0.08, 0.3, fwidth(UV.y) * 8.0);
 		vec3 finished = color;  // Glass, frames and doors are put back after.
@@ -292,7 +311,7 @@ void fragment() {
 		}
 		// Where the drop is deep, some bays have a small basement window.
 		float lucky = hash21(vec2(floor(UV.x / 3.0), 7.0));
-		if (COLOR.a > 0.5 && UV.x > 0.0 && UV.x < UV2.x && lucky > 0.45
+		if (COLOR.a > 0.9 && UV.x > 0.0 && UV.x < UV2.x && lucky > 0.45
 				&& post > 0.30 && post < 0.82 && below > 0.85 && below < 1.65) {
 			if (post > 0.325 && post < 0.795 && below > 0.91 && below < 1.59
 					&& abs(post - 0.56) > 0.012) {
@@ -313,7 +332,7 @@ void fragment() {
 			stone *= 0.68;
 		}
 		color = stone;
-	} else if (n.y > 0.2 && n.y < 0.95 && COLOR.a < 0.5) {
+	} else if (n.y > 0.2 && n.y < 0.95 && COLOR.a < 0.08) {
 		// Pitched roof: corrugated iron ribs or tile courses.
 		float ribs = fract((local_position.x * 0.8 + local_position.z * 0.6) / 0.18);
 		float fade = 1.0 - smoothstep(0.1, 0.35, fwidth(local_position.x * 0.8 + local_position.z * 0.6) / 0.18 * 2.0);
@@ -322,13 +341,13 @@ void fragment() {
 		float patch_tone = value_noise(local_position.xz * 0.35);
 		color *= 0.88 + 0.24 * patch_tone;
 		color = mix(color, color * vec3(0.78, 0.88, 0.62), smoothstep(0.65, 0.9, value_noise(local_position.xz * 0.8 + 7.0)) * 0.5);
-	} else if (n.y >= 0.95 && COLOR.a < 0.5) {
+	} else if (n.y >= 0.95 && COLOR.a < 0.08) {
 		// Flat roof: membrane or gravel, stained in places, with a fine grain.
 		float stain = value_noise(local_position.xz * 0.3);
 		float grain = hash21(floor(local_position.xz * 6.0));
 		color *= 0.86 + 0.22 * stain + 0.06 * (grain - 0.5);
 	}
-	if (photo_amount > 0.0 && COLOR.a < 0.5 && n.y > 0.35) {
+	if (photo_amount > 0.0 && COLOR.a < 0.08 && n.y > 0.35) {
 		vec3 at_photo = vec3(local_position.x, local_position.z, 1.0);
 		vec4 picture = texture(photo, vec2(dot(photo_u, at_photo), dot(photo_v, at_photo)));
 		color = mix(color, picture.rgb, picture.a * photo_amount);

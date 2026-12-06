@@ -126,6 +126,7 @@ func _ready() -> void:
 	_pause.map_data_pressed.connect(_open_setup)
 	_pause.download_area_pressed.connect(_download_area)
 	_pause.travel_requested.connect(_travel_to)
+	_pause.save_place_requested.connect(_save_place)
 
 	var loaded: Dictionary = ConfigLoader.load_config()
 	if loaded["error"] != "":
@@ -327,12 +328,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		_toggle_car()
 	elif event.physical_keycode == KEY_V:
 		_change_view()
+	elif event.physical_keycode == KEY_M:
+		_choose_house()
 	elif event.physical_keycode == KEY_N and _gps != null:
 		_notify(_gps.cycle(), 2.0)
 	elif event.physical_keycode == KEY_T:
 		_notify(_atmosphere.cycle_speed(), 3.0)
 	elif event.physical_keycode == KEY_Y:
 		_notify("Time %s" % _atmosphere.skip_hours(3.0), 3.0)
+	elif event.physical_keycode == KEY_B:
+		_save_place("")
+	elif event.physical_keycode == KEY_J:
+		_notify(_atmosphere.skip_season(), 4.0)
 	elif event.physical_keycode == KEY_G:
 		_notify(_atmosphere.cycle_weather(), 3.0)
 	elif event.physical_keycode == KEY_Q and _car_lights != null and not _on_foot:
@@ -345,6 +352,60 @@ func _unhandled_input(event: InputEvent) -> void:
 		_headlight_mode = (_headlight_mode + 1) % 3
 		_notify(["Headlights: automatic", "Headlights: on", "Headlights: off"][_headlight_mode], 3.0)
 		_on_sky_changed(_atmosphere.state())
+
+
+## M: the building in the middle of the view becomes the house modelled from photos,
+## with its front turned toward the player. It appears the next time the game starts.
+func _choose_house() -> void:
+	var camera := get_viewport().get_camera_3d()
+	if camera == null or _streamer == null or _streamer.frame == null:
+		return
+	var from := camera.global_position
+	var ahead := -camera.global_basis.z
+	ahead.y = 0.0
+	ahead = ahead.normalized()
+	var query := PhysicsRayQueryParameters3D.create(from, from + ahead * 60.0,
+		RoadWorld.LAYER_BUILDING)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if hit.is_empty():
+		_notify("No building straight ahead. Face the house and press M again.", 5.0)
+		return
+	# A little way past the wall that was hit, so the point is inside the house.
+	var inside: Vector3 = hit["position"] + ahead * 0.8
+	var chooser = load("res://src/buildings/my_houses.gd")
+	if chooser != null and chooser.choose("maple_place",
+			_streamer.geo_at(Vector2(inside.x, inside.z)),
+			_streamer.geo_at(Vector2(from.x, from.z))):
+		_notify("House chosen. Close the game and press F5 to see it.", 8.0)
+	else:
+		_notify("Could not save the chosen house.", 5.0)
+
+
+## Keeps the spot where the player is now for fast travel. An empty name takes the
+## street's name.
+func _save_place(wanted: String) -> void:
+	if _car == null or _streamer == null or _streamer.frame == null:
+		return
+	var places = load("res://src/save/saved_places.gd")
+	if places == null:
+		return
+	var here := _here()
+	var label := wanted
+	if label == "":
+		label = _streamer.road_name_near(here)
+	if label == "":
+		label = "My place"
+	label = places.free_name(label)
+	var geo: PackedFloat64Array = _streamer.geo_at(here)
+	# Saved on foot: arrive on the nearest road, not in somebody's garden.
+	var heading := Vector2.ZERO
+	if not _on_foot:
+		var nose: Vector3 = -_car.global_basis.z
+		heading = Vector2(nose.x, nose.z).normalized()
+	var saved: bool = places.add(label, geo[0], geo[1], heading)
+	var message := "Saved: %s. Press P to travel." % label if saved else "Could not save the place."
+	_notify(message, 4.0)
+	_pause.show_saved_places(message)
 
 
 ## Follows the time of day: shop boards, windows, wet roads and the car's headlights.
@@ -407,7 +468,8 @@ func _begin_driving() -> void:
 			near = Vector2(world.x, world.z)
 			heading = saved["heading"]
 			_atmosphere.hour = float(saved["hour"])
-			_atmosphere.weather = clampi(int(saved["weather"]), 0, 2)
+			_atmosphere.restore(float(saved.get("year_day", -1.0)), int(saved["weather"]),
+				bool(saved.get("automatic", true)))
 	# A saved game far from the start: bring the world's middle there first.
 	var moved: Vector3 = _streamer.shift_if_needed(Vector3(near.x, 0.0, near.y))
 	near -= Vector2(moved.x, moved.z)
@@ -433,7 +495,7 @@ func _save_game() -> void:
 	var geo: PackedFloat64Array = _streamer.geo_at(Vector2(_car.position.x, _car.position.z))
 	var nose: Vector3 = -_car.global_basis.z
 	script.write(geo[0], geo[1], Vector2(nose.x, nose.z), _atmosphere.hour,
-		_atmosphere.weather)
+		_atmosphere.weather, _atmosphere.year_day, _atmosphere.automatic)
 
 
 ## Saves when the window is closed.
@@ -858,10 +920,10 @@ func _send_queued_download() -> void:
 
 
 ## Travel tab: go to a town. If its map is not saved yet, it is downloaded first.
-func _travel_to(label: String, lat: float, lon: float) -> void:
+func _travel_to(label: String, lat: float, lon: float, heading := Vector2.ZERO) -> void:
 	if _car == null or _provider == null or _streamer.frame == null:
 		return
-	_travel = {"label": label, "lat": lat, "lon": lon, "sent": false}
+	_travel = {"label": label, "lat": lat, "lon": lon, "heading": heading, "sent": false}
 	_notify("Travelling to %s..." % label, 6.0)
 	_download_terrain(lat, lon)
 
@@ -884,6 +946,7 @@ func _travel_step() -> void:
 
 func _travel_arrive() -> void:
 	var label: String = _travel["label"]
+	var heading: Vector2 = _travel["heading"]
 	var world: Vector3 = _frame.to_world(_travel["lat"], _travel["lon"])
 	var local := Vector2(world.x - _streamer.offset_x, world.z - _streamer.offset_z)
 	_travel.clear()
@@ -898,7 +961,8 @@ func _travel_arrive() -> void:
 		_notify("No road found at %s yet, so you are back at the start." % label, 8.0)
 	else:
 		_notify("Arrived: %s" % label, 5.0)
-	_start_driving(local)
+	# A saved place puts the car where and how it was, if a road is close by.
+	_start_driving(local, heading)
 
 
 func _download_terrain(lat: float, lon: float) -> void:

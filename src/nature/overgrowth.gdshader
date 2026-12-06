@@ -5,6 +5,10 @@ render_mode cull_disabled, diffuse_lambert, specular_disabled;
 
 // 0 dry, 1 raining.
 uniform float wet : hint_range(0.0, 1.0) = 0.0;
+// How much of autumn and winter shows, and morning frost.
+uniform float autumn : hint_range(0.0, 1.0) = 0.0;
+uniform float winter : hint_range(0.0, 1.0) = 0.0;
+uniform float frost : hint_range(0.0, 1.0) = 0.0;
 
 void vertex() {
 	vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -17,6 +21,13 @@ void vertex() {
 void fragment() {
 	// Blades seen from behind are lit the same as from the front.
 	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-	ALBEDO = pow(max(COLOR.rgb * mix(1.0, 0.75, wet), vec3(0.0)), vec3(2.2));
+	vec3 paint = COLOR.rgb;
+	if (paint.g > paint.r) {
+		// Green growth yellows in autumn and turns to straw in winter.
+		paint = mix(paint, vec3(paint.g * 1.15, paint.g * 0.88, paint.b * 0.7), autumn * 0.7);
+		paint = mix(paint, vec3(0.50, 0.44, 0.28), winter * 0.65);
+	}
+	paint = mix(paint, vec3(0.80, 0.85, 0.90), frost * 0.5);
+	ALBEDO = pow(max(paint * mix(1.0, 0.75, wet), vec3(0.0)), vec3(2.2));
 	ROUGHNESS = 1.0;
 }

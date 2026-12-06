@@ -38,6 +38,8 @@ var _sign_walls := PackedVector3Array()
 var _lamps: Dictionary = {}  # Street lamps from the planner, until they are added.
 var _lights: Dictionary = {}  # Traffic lights from the planner, until they are added.
 var _fences: Dictionary = {}  # Front fences from the planner, until they are added.
+var _extras: Dictionary = {}  # Medians, beacons and distance signs, until added.
+var _overgrowth: Array = []  # [kind, transforms] groups of grass and leaves still to add.
 var _street_life: Dictionary = {}  # Parked cars, cafe seating and bus stops, until added.
 var _parked: Array = []  # [MultiMesh, index, CollisionShape3D or null, Vector2 position]
 ## Where the player's car is, from this cell's corner: no parked car appears on top of it.
@@ -74,7 +76,11 @@ func setup(cell_id: Vector2i, result: Dictionary, shared_materials: Dictionary) 
 	_lamps = result.get("lamps", {})
 	_fences = result.get("fences", {})
 	_street_life = result.get("street", {})
+	var growth: Dictionary = result.get("overgrowth", {})
+	for key in growth:
+		_overgrowth.append([key[0], growth[key]])
 	_lights = result.get("signals", {})
+	_extras = result.get("extras", {})
 	_sign_walls = result.get("sign_walls", PackedVector3Array())
 	_result = result
 
@@ -102,7 +108,8 @@ func is_complete() -> bool:
 	return _ground.is_empty() and _solid.is_empty() and _result.is_empty() \
 		and _buildings.is_empty() and _trees.is_empty() and _water.is_empty() \
 		and _signs.is_empty() and _shops.is_empty() and _lamps.is_empty() and _lights.is_empty() \
-		and _fences.is_empty() and _street_life.is_empty() and _next >= _tiles.size()
+		and _fences.is_empty() and _street_life.is_empty() and _extras.is_empty() \
+		and _overgrowth.is_empty() and _next >= _tiles.size()
 
 
 ## Hides the cell and leaves it without collision until show_now(). Call before
@@ -172,6 +179,10 @@ func _add_next_piece() -> bool:
 		part = "parked cars and street furniture"
 		_add_street_life()
 		_street_life = {}
+	elif not _extras.is_empty():
+		part = "medians and road signs"
+		_add_extras()
+		_extras = {}
 	elif not _water.is_empty():
 		part = "water"
 		_add_water(_water)
@@ -182,6 +193,9 @@ func _add_next_piece() -> bool:
 		triangle_count += _add_tile(tile["road"], tile["marks"], tile.get("path", PackedVector3Array()))
 		_tiles[_next] = {}  # The mesh now holds this data.
 		_next += 1
+	elif not _overgrowth.is_empty():
+		part = "grass and leaves"
+		_add_overgrowth(_overgrowth.pop_back())
 	else:
 		return false
 	LagNotes.add(part, started, 3.0)
@@ -451,6 +465,54 @@ func clear_parked(spot: Vector2) -> void:
 			var shape: CollisionShape3D = record[2]
 			if shape != null:
 				shape.disabled = true
+
+
+## One square's worth of grass tufts or leaf patches, seen only from nearby.
+func _add_overgrowth(group: Array) -> void:
+	var meshes: Dictionary = materials.get("overgrowth", {})
+	if not meshes.has(group[0]):
+		return
+	var transforms: Array = group[1]
+	var many := MultiMesh.new()
+	many.transform_format = MultiMesh.TRANSFORM_3D
+	many.mesh = meshes[group[0]]
+	many.instance_count = transforms.size()
+	for i in transforms.size():
+		many.set_instance_transform(i, transforms[i])
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = many
+	instance.visibility_range_end = 140.0
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(instance)
+
+
+## Raised medians, crossing beacons and distance signs (see roads/road_extras.gd).
+func _add_extras() -> void:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _extras["vertices"]
+	arrays[Mesh.ARRAY_NORMAL] = _extras["normals"]
+	arrays[Mesh.ARRAY_COLOR] = _extras["colors"]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.roughness = 0.8
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, material)
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	add_child(instance)
+	for label in _extras["labels"]:
+		label["labels"] = []
+		_blades.append(label)
+	var low: PackedVector3Array = _extras["road"]  # Islands, which the wheels ride over.
+	for start in range(0, low.size(), PIECE):
+		_solid.append([low.slice(start, start + PIECE), LAYER_ROAD, "road"])
+	var posts: PackedVector3Array = _extras["solid"]
+	for start in range(0, posts.size(), PIECE):
+		_solid.append([posts.slice(start, start + PIECE), LAYER_BUILDING, "building"])
 
 
 ## Front fences: one mesh for each group square, hidden when far away.

@@ -1,0 +1,6 @@
+{
+  "comment": "Areas where houses are drawn as newer brick homes. Add more as {lat, lon, radius in metres}; the GPS shows your latitude and longitude.",
+  "modern": [
+    {"name": "Around Acacia Avenue and Maple Place", "lat": -43.3113, "lon": 172.5793, "radius": 600}
+  ]
+}
