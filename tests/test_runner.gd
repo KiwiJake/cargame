@@ -39,7 +39,7 @@ const SCRIPTS := [
 	"res://src/fences/fence_planner.gd", "res://src/street/street_planner.gd",
 	"res://src/street/street_library.gd",
 	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
-	"res://src/roads/street_edges.gd",
+	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd",
 	"res://src/main.gd",
 ]
 const TEMP := "user://selftest"
@@ -106,7 +106,7 @@ func _ready() -> void:
 				_test_modern_house_and_roads,
 				_test_photo_house, _test_climate,
 				_test_saved_places,
-				_test_street_edges]:
+				_test_street_edges, _test_heritage_pub]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -437,6 +437,26 @@ func _test_photo_house() -> bool:
 	if builder.driveways.size() == 1:
 		var gate: Vector2 = builder.driveways[0][0]
 		_check(gate.y > 500.0 and gate.y < 515.0, "photo house driveway faces the viewer")
+	return true
+
+
+## The pub chosen with Shift+M follows the map outline and gets a front on the street side.
+func _test_heritage_pub() -> bool:
+	var frame := FlatFrame.new()
+	var graph = load("res://src/roads/road_graph.gd").new()
+	graph.build([_road("primary", [1, 2], [Vector2(0, 500), Vector2(200, 500)])], frame)
+	var builder = load("res://src/buildings/building_builder.gd").new()
+	builder.set_roads(graph.ways)
+	var outline := PackedVector2Array([Vector2(40, 512), Vector2(78, 512), Vector2(78, 526),
+		Vector2(40, 526)])
+	var level := func(_point: Vector2) -> float: return 0.0
+	builder.add(outline, {"building": "yes", "name": "Pub"}, 12, level, false, Vector2(59, 500),
+		"slattery")
+	_check(builder.modern_ids.has(12), "pub is built")
+	var plain = load("res://src/buildings/building_builder.gd").new()
+	plain.set_roads(graph.ways)
+	plain.add(outline, {"building": "yes", "name": "Pub"}, 12, level)
+	_check(not plain.modern_ids.has(12), "an unchosen building stays ordinary")
 	return true
 
 

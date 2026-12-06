@@ -9,6 +9,9 @@ extends RefCounted
 const ModernHouse = preload("res://src/buildings/modern_house.gd")
 ## A script that fails to load here only leaves the chosen house looking ordinary.
 const PHOTO_HOUSE := "res://src/buildings/maple_house.gd"
+## Other chosen buildings (key M, with Shift for the pub), by model name. This one is
+## built along the map's own outline, so it takes the same arguments as ModernHouse.
+const PHOTO_OUTLINE := {"slattery": "res://src/buildings/heritage_pub.gd"}
 const HOUSE_TYPES := ["house", "detached", "semidetached_house", "residential",
 	"bungalow", "cabin", "terrace", "farm"]
 const SHED_TYPES := ["garage", "garages", "shed", "carport", "hut", "greenhouse", "roof"]
@@ -109,7 +112,7 @@ func set_roads(ways: Array) -> void:
 ## Adds one building. "outline" is its footprint on the ground plane and
 ## "ground" returns the ground height under a point.
 func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callable,
-		modern := false, chosen_from := Vector2.INF) -> void:
+		modern := false, chosen_from := Vector2.INF, model := "maple_place") -> void:
 	var points := _clean(outline)
 	if points.size() < 3:
 		return
@@ -204,7 +207,14 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 					.distance_to(middle) < 60.0:
 				near.append(street)
 	# The house the player chose with M, modelled from their photos.
-	if chosen_from.is_finite():
+	if chosen_from.is_finite() and PHOTO_OUTLINE.has(model):
+		var pub_script = load(PHOTO_OUTLINE[model])
+		if pub_script != null and pub_script.can_instantiate():
+			pub_script.new().build(self, points, box, base, high, pick, ground, near)
+			modern_ids[id] = true
+			count += 1
+			return
+	elif chosen_from.is_finite():
 		var photo_script = load(PHOTO_HOUSE)
 		if photo_script != null and photo_script.can_instantiate():
 			photo_script.new().build_photo(self, box, chosen_from, ground, near)

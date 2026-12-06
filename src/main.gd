@@ -329,7 +329,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.physical_keycode == KEY_V:
 		_change_view()
 	elif event.physical_keycode == KEY_M:
-		_choose_house()
+		# M: the Maple Place house. Shift+M: the Slattery & Sons pub.
+		_choose_house("slattery" if event.shift_pressed else "maple_place")
 	elif event.physical_keycode == KEY_N and _gps != null:
 		_notify(_gps.cycle(), 2.0)
 	elif event.physical_keycode == KEY_T:
@@ -356,7 +357,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## M: the building in the middle of the view becomes the house modelled from photos,
 ## with its front turned toward the player. It appears the next time the game starts.
-func _choose_house() -> void:
+func _choose_house(model := "maple_place") -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera == null or _streamer == null or _streamer.frame == null:
 		return
@@ -373,10 +374,10 @@ func _choose_house() -> void:
 	# A little way past the wall that was hit, so the point is inside the house.
 	var inside: Vector3 = hit["position"] + ahead * 0.8
 	var chooser = load("res://src/buildings/my_houses.gd")
-	if chooser != null and chooser.choose("maple_place",
+	if chooser != null and chooser.choose(model,
 			_streamer.geo_at(Vector2(inside.x, inside.z)),
 			_streamer.geo_at(Vector2(from.x, from.z))):
-		_notify("House chosen. Close the game and press F5 to see it.", 8.0)
+		_notify("Building chosen. Close the game and press F5 to see it.", 8.0)
 	else:
 		_notify("Could not save the chosen house.", 5.0)
 

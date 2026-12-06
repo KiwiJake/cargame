@@ -149,9 +149,10 @@ func _build(data) -> Dictionary:
 		# that is drawn again as separate parts is left to those parts.
 		if inside.has_point(item[1]) \
 				and (tags.has("building:part") or not _has_part(item[0], parts)):
+			var picked: Dictionary = chosen.get(item[2]["id"], {})
 			buildings.add(item[0], tags, item[2]["id"], terrain.height,
 				_in_areas(item[2]["coords"], modern_areas),
-				chosen.get(item[2]["id"], Vector2.INF))
+				picked.get("from", Vector2.INF), picked.get("model", "maple_place"))
 
 	# Single trees first, so a crowded wood never pushes them out.
 	for i in range(0, data.trees.size() - 1, 2):
@@ -411,7 +412,8 @@ static func _points(feature: Dictionary, local) -> PackedVector2Array:
 	return points
 
 
-## Building id -> where the player stood, for houses chosen with M in this cell.
+## Building id -> {"from": where the player stood, "model": which one}, for buildings
+## chosen with M in this cell.
 static func _chosen_houses(outlines: Array, local, inside: Rect2) -> Dictionary:
 	var chosen: Dictionary = {}
 	for entry in MyHouses.read():
@@ -436,7 +438,7 @@ static func _chosen_houses(outlines: Array, local, inside: Rect2) -> Dictionary:
 				best = gap
 				found = item[2]["id"]
 		if found != null:
-			chosen[found] = Vector2(from.x, from.z)
+			chosen[found] = {"from": Vector2(from.x, from.z), "model": str(entry["model"])}
 	return chosen
 
 
