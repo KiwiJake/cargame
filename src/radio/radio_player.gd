@@ -31,6 +31,8 @@ var _length := 0.0
 var _last_position := 0.0
 var _stall_times := []
 var _volume_wait := 0.0
+## False while the player is out of the car: the song carries on silently.
+var audible := true
 
 
 func _ready() -> void:
@@ -211,8 +213,18 @@ func _on_finished() -> void:
 		_play(index + 1)
 
 
+## Called by the game: the radio is only heard from inside the car.
+func set_audible(value: bool) -> void:
+	if value == audible:
+		return
+	audible = value
+	_apply_volume()
+
+
 func _apply_volume() -> void:
-	if _player != null:
+	if _player != null and not audible:
+		_player.volume_db = -80.0
+	elif _player != null:
 		# Quiet by default: a quarter of the way down the slider is already a clear sound.
 		_player.volume_db = linear_to_db(maxf(volume * volume * Settings.level("master"), 0.0001))
 

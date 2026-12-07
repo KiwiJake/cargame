@@ -5,6 +5,7 @@ const AerialPhotos = preload("res://src/imagery/aerial_photos.gd")
 const SoundSettings = preload("res://src/audio/sound_settings.gd")
 const Places = preload("res://src/map/places.gd")
 const SavedPlaces = preload("res://src/save/saved_places.gd")
+const MenuTheme = preload("res://src/view/menu_theme.gd")
 
 signal reset_pressed
 signal map_data_pressed
@@ -15,29 +16,53 @@ signal photo_key_changed(text: String)
 signal travel_requested(label: String, lat: float, lon: float, heading: Vector2)
 signal save_place_requested(label: String)
 
-const CONTROLS := """W   accelerate
-S   brake, then reverse
-A / D   steer
-Space   handbrake
-R   reset car
-T   time of day: stopped / slow / fast
-Y   skip 3 hours
-G   weather: automatic / hold one kind
-J   skip to the next season
-B   save this spot for fast travel
-P   fast travel (saved places and towns)
-Hold right mouse   look around (driving)
-F   get out of / into the car
-V   change camera view
-N   GPS: dashboard / large / off
-H   horn
-Q / E   left / right indicator (Z hazards)
-K   headlights: automatic / on / off
-On foot: W A S D walk, Shift run,
-Space jump, mouse looks around
-F3   statistics
-F11   full screen
-Esc   pause"""
+## Every control, in groups. Each row: [keys shown as key caps, what it does].
+const CONTROL_GROUPS := [
+	["Driving", [
+		[["W", "Up"], "Accelerate"],
+		[["S", "Down"], "Brake, then reverse"],
+		[["A", "D"], "Steer left / right (the arrow keys work too)"],
+		[["Space"], "Handbrake"],
+		[["H"], "Horn"],
+		[["Q", "E"], "Left / right indicator"],
+		[["Z"], "Hazard lights"],
+		[["K"], "Headlights: automatic / on / off"],
+		[["R"], "Reset the car"],
+		[["V"], "Change camera view"],
+		[["Right mouse"], "Hold and move to look around"],
+	]],
+	["Radio", [
+		[["O"], "Radio on / off"],
+		[["U", "I"], "Previous / next song"],
+		[["-", "="], "Volume down / up"],
+		[["C"], "Large radio screen on / off"],
+		[["X"], "Open the music folder"],
+	]],
+	["On foot", [
+		[["F"], "Get out of / into the car"],
+		[["W", "A", "S", "D"], "Walk"],
+		[["Shift"], "Run"],
+		[["Space"], "Jump"],
+		[["Mouse"], "Look around"],
+	]],
+	["World and time", [
+		[["T"], "Time of day: stopped / slow / fast"],
+		[["Y"], "Skip 3 hours"],
+		[["G"], "Weather: automatic / hold one kind"],
+		[["J"], "Skip to the next season"],
+		[["N"], "GPS: dashboard / large / off"],
+		[["B"], "Save this spot for fast travel"],
+		[["P"], "Fast travel (saved places and towns)"],
+		[["M"], "Turn the building ahead into the Maple Place house"],
+		[["Shift", "M"], "Turn the building ahead into the Slattery pub"],
+	]],
+	["Game", [
+		[["Esc"], "Pause and this menu"],
+		[["F3"], "Statistics"],
+		[["F11"], "Full screen"],
+		[["L"], "Mark a lag spike in the lag log"],
+	]],
+]
 
 const CREDITS := """Credits
 © OpenStreetMap contributors (ODbL), openstreetmap.org/copyright
@@ -73,14 +98,22 @@ func _ready() -> void:
 	middle.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(middle)
 	var panel := PanelContainer.new()
+	panel.theme = MenuTheme.make()
 	middle.add_child(panel)
 	var outer := VBoxContainer.new()
-	outer.custom_minimum_size = Vector2(520, 0)
+	outer.custom_minimum_size = Vector2(700, 0)
 	panel.add_child(outer)
 	var title := Label.new()
-	title.text = "Paused"
+	title.text = "NZ DRIVING"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 32)
+	title.add_theme_color_override("font_color", MenuTheme.GOLD)
 	outer.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "Paused"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_color_override("font_color", MenuTheme.DIM)
+	outer.add_child(subtitle)
 	var tabs := TabContainer.new()
 	tabs.focus_mode = Control.FOCUS_NONE
 	outer.add_child(tabs)
@@ -89,12 +122,7 @@ func _ready() -> void:
 	tabs.add_child(box)
 	_add_sound_tab(tabs)
 	_add_travel_tab(tabs)
-	var controls_tab := VBoxContainer.new()
-	controls_tab.name = "Controls"
-	tabs.add_child(controls_tab)
-	var controls_text := Label.new()
-	controls_text.text = CONTROLS
-	controls_tab.add_child(controls_text)
+	_add_controls_tab(tabs)
 	var credits_tab := VBoxContainer.new()
 	credits_tab.name = "Credits"
 	tabs.add_child(credits_tab)
@@ -193,7 +221,62 @@ func _heading(page: Node, text: String) -> void:
 	page.add_child(HSeparator.new())
 	var label := Label.new()
 	label.text = text
+	label.add_theme_color_override("font_color", MenuTheme.GOLD)
+	label.add_theme_font_size_override("font_size", 19)
 	page.add_child(label)
+
+
+## The Controls tab: every key, in groups, each drawn as key caps beside what it does.
+func _add_controls_tab(tabs: TabContainer) -> void:
+	var scroll := ScrollContainer.new()
+	scroll.name = "Controls"
+	scroll.custom_minimum_size = Vector2(0, 440)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	tabs.add_child(scroll)
+	var page := VBoxContainer.new()
+	page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(page)
+	for group: Array in CONTROL_GROUPS:
+		var title := Label.new()
+		title.text = str(group[0]).to_upper()
+		title.add_theme_color_override("font_color", MenuTheme.GOLD)
+		title.add_theme_font_size_override("font_size", 16)
+		page.add_child(title)
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", MenuTheme.box(MenuTheme.CARD, 12, Color(0, 0, 0, 0), 0, Vector2(14, 10)))
+		page.add_child(card)
+		var rows := GridContainer.new()
+		rows.columns = 2
+		rows.add_theme_constant_override("h_separation", 18)
+		rows.add_theme_constant_override("v_separation", 8)
+		card.add_child(rows)
+		for entry: Array in group[1]:
+			var caps := HBoxContainer.new()
+			caps.custom_minimum_size = Vector2(230, 0)
+			caps.add_theme_constant_override("separation", 6)
+			rows.add_child(caps)
+			for key_name: String in entry[0]:
+				caps.add_child(_key_cap(key_name))
+			var what := Label.new()
+			what.text = str(entry[1])
+			what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			what.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			what.custom_minimum_size = Vector2(330, 0)
+			rows.add_child(what)
+
+
+## One key on a keyboard: a small rounded square with a lighter top edge.
+func _key_cap(text: String) -> Control:
+	var cap := PanelContainer.new()
+	var style := MenuTheme.box(Color(0.2, 0.215, 0.26), 6, Color(0.36, 0.38, 0.45), 1, Vector2(10, 3))
+	style.border_width_bottom = 3
+	cap.add_theme_stylebox_override("panel", style)
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", 15)
+	label.add_theme_color_override("font_color", Color.WHITE)
+	cap.add_child(label)
+	return cap
 
 
 ## Rebuilds the list of the player's places, and says "note" under the position box.

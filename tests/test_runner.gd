@@ -24,6 +24,7 @@ const SCRIPTS := [
 	"res://src/vehicle/car_visuals.gd", "res://src/vehicle/car_camera.gd",
 	"res://src/view/speedometer.gd", "res://src/view/drive_hud.gd",
 	"res://src/view/pause_menu.gd",
+	"res://src/view/menu_theme.gd",
 	"res://src/streaming/cell_grid.gd", "res://src/streaming/cell_store.gd",
 	"res://src/streaming/street_index.gd", "res://src/streaming/chunk_builder.gd",
 	"res://src/streaming/road_chunk.gd", "res://src/streaming/world_streamer.gd",

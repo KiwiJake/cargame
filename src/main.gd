@@ -208,6 +208,8 @@ func _process(delta: float) -> void:
 	var started := Time.get_ticks_usec()
 	_download_automatically(delta)
 	LagNotes.add("download checks", started, 2.0)
+	if _radio != null:
+		_radio.set_audible(not _on_foot)
 	if _car == null:
 		return
 	var here := _here()
