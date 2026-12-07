@@ -13,6 +13,10 @@ const FOLDER := "user://music"
 const SETTINGS := "user://nzdriving_radio.cfg"
 const EXTENSIONS: Array[String] = ["mp3", "ogg"]
 const MAX_DEPTH := 2
+const Settings = preload("res://src/audio/sound_settings.gd")
+## If the sound stops by itself this often within a short time, the radio gives up.
+const MAX_STALLS := 3
+const STALL_WINDOW := 10.0
 const VOLUME_STEP := 0.1
 
 ## Full paths of the music files, in name order.
@@ -24,6 +28,9 @@ var folder := FOLDER
 
 var _player: AudioStreamPlayer
 var _length := 0.0
+var _last_position := 0.0
+var _stall_times := []
+var _volume_wait := 0.0
 
 
 func _ready() -> void:
@@ -34,6 +41,35 @@ func _ready() -> void:
 	add_child(_player)
 	_apply_volume()
 	rescan()
+
+
+func _process(delta: float) -> void:
+	if _player == null or not playing:
+		return
+	# The game's master volume slider also governs the radio.
+	_volume_wait -= delta
+	if _volume_wait <= 0.0:
+		_volume_wait = 0.5
+		_apply_volume()
+	if _player.playing:
+		_last_position = _player.get_playback_position()
+		return
+	# The song has not ended (the "finished" signal says so) yet the sound has stopped: keep
+	# the music going, and say why in the Godot output if it keeps happening.
+	var now := Time.get_ticks_msec() / 1000.0
+	_stall_times.append(now)
+	_stall_times = _stall_times.filter(func(moment: float) -> bool: return now - moment < STALL_WINDOW)
+	if _stall_times.size() > MAX_STALLS:
+		push_warning("Radio: the sound keeps stopping by itself, so the radio is switched off.")
+		playing = false
+		changed.emit()
+		return
+	if _length > 0.0 and _last_position > _length - 1.5:
+		_play(index + 1)
+		return
+	push_warning("Radio: the sound stopped by itself at %.1f of %.1f s (%s). Restarting it." % [
+		_last_position, _length, current_title()])
+	_player.play(_last_position)
 
 
 ## Looks in the music folder again, keeping the same song if it is still there.
@@ -141,6 +177,7 @@ func _play(number: int) -> String:
 		if stream != null:
 			_player.stream = stream
 			_length = stream.get_length()
+			_last_position = 0.0
 			_player.play()
 			playing = true
 			_save_settings()
@@ -169,14 +206,15 @@ static func load_stream(path: String) -> AudioStream:
 
 
 func _on_finished() -> void:
-	if playing and not tracks.is_empty():
+	# If the radio already moved on or restarted itself, this signal is old news.
+	if playing and not tracks.is_empty() and not _player.playing:
 		_play(index + 1)
 
 
 func _apply_volume() -> void:
 	if _player != null:
 		# Quiet by default: a quarter of the way down the slider is already a clear sound.
-		_player.volume_db = linear_to_db(maxf(volume * volume, 0.0001))
+		_player.volume_db = linear_to_db(maxf(volume * volume * Settings.level("master"), 0.0001))
 
 
 func _load_settings() -> void:

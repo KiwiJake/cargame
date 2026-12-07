@@ -607,14 +607,15 @@ func _add_radio_screen() -> void:
 		return
 	_radio_screen = script.new()
 	_car.add_child(_radio_screen)
-	_radio_screen.build(_car.spec.eye_position, _radio)
+	_radio_screen.build(_car.spec.eye_position, _radio, _car)
 
 
 ## Radio keys: O on/off, U and I previous and next song, - and = volume, C large screen,
 ## X opens the music folder. Returns true if the key was one of them.
 func _radio_key(key: int) -> bool:
-	if _car == null or _on_foot:
+	if _car == null:
 		return false
+	# The radio keeps playing, and keeps working, when you get out of the car.
 	match key:
 		KEY_O:
 			_notify(_radio.toggle(), 3.0)
