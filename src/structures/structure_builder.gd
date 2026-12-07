@@ -11,6 +11,24 @@ const PIECE := 15.0
 const DECK_THICKNESS := 0.7
 const SHOULDER := 0.5
 const PARAPET := 1.0
+## The bridge barrier: a low concrete kerb with a galvanised steel W-beam rail on posts, like
+## the ones on New Zealand motorways. Distances are from the deck edge inwards, and heights
+## from the deck. The rail's face is just inside the kerb's, so a car meets the kerb first.
+const KERB_WIDTH := 0.6
+const KERB_HEIGHT := 0.28
+const POST_SPACING := 2.0
+const POST_TOP := 0.82
+const POST_AT := 0.33
+const WALL_AT := 0.62  # Where the invisible crash wall stands.
+## The W-beam's cross-section as [distance inwards, height] points.
+const W_BEAM: Array = [
+	Vector2(0.42, 0.46), Vector2(0.49, 0.51), Vector2(0.49, 0.57), Vector2(0.42, 0.62),
+	Vector2(0.49, 0.67), Vector2(0.49, 0.73), Vector2(0.42, 0.78),
+]
+const KERB_COLOR := Color(0.72, 0.71, 0.68, 0.0)
+## Alpha 0.15 is the building shader's "plain, lightly grained" paint.
+const STEEL := Color(0.74, 0.77, 0.80, 0.15)
+const BOLT := Color(0.34, 0.36, 0.39, 0.15)
 const PIER_SPACING := 20.0
 ## Height inside a tunnel, and the wall gap beside the road.
 const HEADROOM := 5.2
@@ -49,6 +67,8 @@ var lining_uvs := PackedVector2Array()
 ## Every tunnel piece near this cell: { "a": Vector3, "b": Vector3, "half", "name" }.
 var tunnels: Array = []
 var bridge_pieces := 0
+var _tint := CONCRETE
+var _hit_on := true
 var _ground_lines: Array = []  # [a, b, half] of ordinary roads.
 ## Lines a bridge must clear: [a, b, height at a, height at b]. NAN means ground height.
 var _under: Dictionary = {}  # Vector2i -> Array of such lines
@@ -601,8 +621,58 @@ func _deck_piece(a: Vector3, b: Vector3, half: float, terrain) -> void:
 		_face([start + down, finish + down, finish, start], false)
 		# No parapet across a road that meets or passes through at this level.
 		if not _crosses_road(start, finish, terrain) and not _over_road(start, finish, terrain):
-			var top := Vector3(0.0, PARAPET, 0.0)
-			_face([start, finish, finish + top, start + top], true)
+			_barrier(start, finish, -edge.normalized())
+
+
+## The bridge barrier along one deck edge, from start to finish. "inward" points from the edge
+## towards the middle of the road.
+func _barrier(start: Vector3, finish: Vector3, inward: Vector3) -> void:
+	var up := Vector3.UP
+	# The invisible wall a car crashes into, standing just in front of the kerb.
+	var wall_start := start + inward * WALL_AT
+	var wall_finish := finish + inward * WALL_AT
+	var top := Vector3(0.0, PARAPET * 0.9, 0.0)
+	for index in [0, 1, 2, 0, 2, 3]:
+		solid.append([wall_start, wall_finish, wall_finish + top, wall_start + top][index])
+	_hit_on = false
+	# The concrete kerb: a top and a face towards the road.
+	_tint = KERB_COLOR
+	var kerb_up := up * KERB_HEIGHT
+	var across := inward * KERB_WIDTH
+	_quad([start + kerb_up, finish + kerb_up, finish + across + kerb_up, start + across + kerb_up], up)
+	_quad([start + across, finish + across, finish + across + kerb_up, start + across + kerb_up], inward)
+	# The W-beam: one strip along the edge for each side of its profile.
+	_tint = STEEL
+	for i in W_BEAM.size() - 1:
+		var p: Vector2 = W_BEAM[i]
+		var q: Vector2 = W_BEAM[i + 1]
+		var corners := [
+			start + inward * p.x + up * p.y, finish + inward * p.x + up * p.y,
+			finish + inward * q.x + up * q.y, start + inward * q.x + up * q.y]
+		_quad(corners, inward)
+	# Posts, with a dark bolt where each holds the rail.
+	var length := start.distance_to(finish)
+	var count := maxi(int(ceil(length / POST_SPACING)), 1)
+	var ahead := Vector2(finish.x - start.x, finish.z - start.z).normalized()
+	for n in count:
+		var at := start.lerp(finish, (float(n) + 0.5) / float(count))
+		var foot := at + inward * POST_AT + up * KERB_HEIGHT
+		_tint = STEEL
+		_box(foot, Vector3(foot.x, at.y + POST_TOP, foot.z), ahead, 0.075, 0.05)
+		_tint = BOLT
+		for height: float in [0.54, 0.70]:
+			var bolt: Vector3 = at + inward * 0.495 + up * height
+			_box(bolt - up * 0.03, bolt + up * 0.03, ahead, 0.03, 0.02)
+	_tint = CONCRETE
+	_hit_on = true
+
+
+## One flat face of the barrier, wound so it faces "toward".
+func _quad(corners: Array, toward: Vector3) -> void:
+	var normal: Vector3 = (corners[1] - corners[0]).cross(corners[3] - corners[0])
+	if normal.dot(toward) < 0.0:
+		corners = [corners[0], corners[3], corners[2], corners[1]]
+	_face(corners, false)
 
 
 ## Solid sides under the low end of a ramp, so the deck does not seem to hover.
@@ -684,9 +754,9 @@ func _face(corners: Array, can_hit: bool) -> void:
 	for index in [0, 1, 2, 0, 2, 3]:
 		vertices.append(corners[index])
 		normals.append(normal)
-		colors.append(CONCRETE)
+		colors.append(_tint)
 		uvs.append(Vector2.ZERO)
-		if can_hit:
+		if can_hit and _hit_on:
 			solid.append(corners[index])
 
 

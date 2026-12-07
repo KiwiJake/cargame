@@ -3,6 +3,8 @@ extends Camera3D
 ## look around; the view returns to straight ahead when released.
 ## (The outside chase view is kept but nothing in the game switches to it.)
 
+const Pad = preload("res://src/input/gamepad.gd")
+
 const LOOK_SPEED := 0.003
 ## Road, ground and buildings: the outside view may not go through these.
 const SCENERY_MASK := 1 | 2 | 4
@@ -43,7 +45,12 @@ func toggle() -> void:
 func _process(delta: float) -> void:
 	if not is_instance_valid(_car):
 		return
-	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	var stick: Vector2 = Pad.right_stick()
+	if stick != Vector2.ZERO:
+		# The right stick looks around like the mouse; letting go returns the view to the front.
+		_look.x = clampf(_look.x - stick.x * 1000.0 * LOOK_SPEED * delta, -2.6, 2.6)
+		_look.y = clampf(_look.y - stick.y * 1000.0 * LOOK_SPEED * delta, -0.9, 0.9)
+	elif not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		_look = _look.lerp(Vector2.ZERO, minf(1.0, delta * 6.0))
 	_apply(_car.get_global_transform_interpolated())
 

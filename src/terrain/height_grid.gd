@@ -12,6 +12,11 @@ const SIZE := STEP * SIDE
 const FLAT := 14.5
 const BLEND := 15.0
 const BUCKET := 50.0
+## Roads are laid on the hills averaged along their length, so that a crest or a dip in the
+## elevation data becomes a gentle curve instead of a sharp ridge across the lanes. The
+## heights are taken at these distances either side of the point, with these weights.
+const SMOOTH_AT: Array[float] = [-40.0, -20.0, 0.0, 20.0, 40.0]
+const SMOOTH_WEIGHT: Array[float] = [1.0, 3.0, 4.0, 3.0, 1.0]
 const SKIRT := 60.0
 ## River beds are cut this deep, with water this far below the banks.
 const CHANNEL_DEPTH := 2.8
@@ -250,18 +255,35 @@ func _level(i: int, j: int) -> float:
 	var result := 0.0 if is_nan(raw) else maxf(raw, 0.0)
 	var best := FLAT + BLEND
 	var nearest := Vector2.ZERO
+	var along := Vector2.DOWN
 	for road in _road_buckets.get(Vector2i(floori(point.x / BUCKET), floori(point.y / BUCKET)), []):
 		var closest := Geometry2D.get_closest_point_to_segment(point, road[0], road[1])
 		var gap: float = point.distance_to(closest) - road[2]
 		if gap < best:
 			best = gap
 			nearest = closest
+			along = (road[1] - road[0]).normalized()
 	if best < FLAT + BLEND:
-		var level := _raw(nearest)
+		var level := _smoothed(nearest, along)
 		if not is_nan(level):
 			result = lerpf(maxf(level, 0.0), result, smoothstep(FLAT, FLAT + BLEND, best))
 	_nodes[key] = result
 	return result
+
+
+## Elevation averaged along the road's direction (see SMOOTH_AT), or NAN if there is no data.
+func _smoothed(point: Vector2, along: Vector2) -> float:
+	var middle := _raw(point)
+	if is_nan(middle):
+		return NAN
+	var total := 0.0
+	var weights := 0.0
+	for i in SMOOTH_AT.size():
+		var value := middle if SMOOTH_AT[i] == 0.0 else _raw(point + along * SMOOTH_AT[i])
+		if not is_nan(value):
+			total += value * SMOOTH_WEIGHT[i]
+			weights += SMOOTH_WEIGHT[i]
+	return total / weights
 
 
 ## Raw elevation under a point (interpolated between the cell's corners).

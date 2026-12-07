@@ -14,6 +14,7 @@ const SETTINGS := "user://nzdriving_radio.cfg"
 const EXTENSIONS: Array[String] = ["mp3", "ogg"]
 const MAX_DEPTH := 2
 const Settings = preload("res://src/audio/sound_settings.gd")
+const LiveRadio = preload("res://src/radio/live_radio.gd")
 ## If the sound stops by itself this often within a short time, the radio gives up.
 const MAX_STALLS := 3
 const STALL_WINDOW := 10.0
@@ -31,6 +32,9 @@ var _length := 0.0
 var _last_position := 0.0
 var _stall_times := []
 var _volume_wait := 0.0
+## True when the radio is on live stations instead of the music folder.
+var live := false
+var live_radio: Node
 ## False while the player is out of the car: the song carries on silently.
 var audible := true
 
@@ -41,11 +45,21 @@ func _ready() -> void:
 	_player.bus = "Master"
 	_player.finished.connect(_on_finished)
 	add_child(_player)
+	live_radio = LiveRadio.new()
+	add_child(live_radio)
+	live_radio.changed.connect(func() -> void: changed.emit())
 	_apply_volume()
 	rescan()
 
 
 func _process(delta: float) -> void:
+	if live:
+		# Live stations keep the volume current here; the music watchdog below is not needed.
+		_volume_wait -= delta
+		if _volume_wait <= 0.0:
+			_volume_wait = 0.5
+			_apply_volume()
+		return
 	if _player == null or not playing:
 		return
 	# The game's master volume slider also governs the radio.
@@ -103,7 +117,27 @@ func current_path() -> String:
 
 ## The song's name for the screen: the file name without its ending.
 func current_title() -> String:
+	if live:
+		return live_radio.current_name()
 	return title_of(current_path())
+
+
+## How many songs or stations there are, and the number of the current one (from 1).
+func count() -> int:
+	return live_radio.stations.size() if live else tracks.size()
+
+
+func position_number() -> int:
+	return live_radio.index + 1 if live else index + 1
+
+
+## "MUSIC" or "LIVE", and for live radio what it is doing (TUNING, LIVE, BUFFERING, NO SIGNAL).
+func source_label() -> String:
+	return "LIVE" if live else "MUSIC"
+
+
+func live_status() -> String:
+	return live_radio.status if live else ""
 
 
 static func title_of(path: String) -> String:
@@ -127,6 +161,8 @@ func length() -> float:
 
 ## Switches the radio on or off. Returns what to tell the player.
 func toggle() -> String:
+	if live:
+		return _toggle_live()
 	if playing:
 		playing = false
 		_player.stop()
@@ -140,11 +176,58 @@ func toggle() -> String:
 
 
 func next() -> String:
-	return _step(1)
+	return _live_step(1) if live else _step(1)
 
 
 func previous() -> String:
-	return _step(-1)
+	return _live_step(-1) if live else _step(-1)
+
+
+## Switches between the music folder and live stations. Keeps playing if the radio was on.
+func switch_source() -> String:
+	var was_playing := playing
+	if playing:
+		playing = false
+		_player.stop()
+		live_radio.stop()
+	live = not live
+	if live:
+		live_radio.ensure_list()
+		var message := "Radio: live stations"
+		if live_radio.stations.is_empty():
+			message += " (" + String(live_radio.list_message) + ")"
+		elif was_playing:
+			message += ", " + _toggle_live()
+		changed.emit()
+		return message
+	changed.emit()
+	return "Radio: music files" if not was_playing else toggle()
+
+
+func _toggle_live() -> String:
+	if playing:
+		playing = false
+		live_radio.stop()
+		changed.emit()
+		return "Radio off"
+	if live_radio.stations.is_empty():
+		changed.emit()
+		return "Radio: no live stations (%s). Press X to add your own." % live_radio.list_message
+	playing = true
+	live_radio.tune(live_radio.index)
+	changed.emit()
+	return "Radio: " + live_radio.current_name()
+
+
+func _live_step(direction: int) -> String:
+	if live_radio.stations.is_empty():
+		return "Radio: no live stations (%s)" % live_radio.list_message
+	if not playing:
+		live_radio.index = posmod(live_radio.index + direction, live_radio.stations.size())
+		changed.emit()
+		return "Radio is off. Next up: " + live_radio.current_name()
+	live_radio.tune(live_radio.index + direction)
+	return "Radio: " + live_radio.current_name()
 
 
 func change_volume(direction: int) -> String:
@@ -157,8 +240,10 @@ func change_volume(direction: int) -> String:
 
 ## Opens the music folder in Windows Explorer, making it first if it is not there.
 func open_folder() -> void:
-	DirAccess.make_dir_recursive_absolute(folder)
-	OS.shell_open(ProjectSettings.globalize_path(folder))
+	# On live radio the folder holds the player's own station list (radio_stations.txt).
+	var target := "user://" if live else folder
+	DirAccess.make_dir_recursive_absolute(target)
+	OS.shell_open(ProjectSettings.globalize_path(target))
 
 
 func _step(direction: int) -> String:
@@ -222,6 +307,9 @@ func set_audible(value: bool) -> void:
 
 
 func _apply_volume() -> void:
+	if live_radio != null:
+		live_radio.set_volume_db(-80.0 if not audible else linear_to_db(
+			maxf(volume * volume * Settings.level("master"), 0.0001)))
 	if _player != null and not audible:
 		_player.volume_db = -80.0
 	elif _player != null:

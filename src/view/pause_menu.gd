@@ -31,12 +31,29 @@ const CONTROL_GROUPS := [
 		[["V"], "Change camera view"],
 		[["Right mouse"], "Hold and move to look around"],
 	]],
+	["Controller (PS4)", [
+		[["R2"], "Accelerate (press harder for more power)"],
+		[["L2"], "Brake, then reverse"],
+		[["Left stick"], "Steer, and walk on foot"],
+		[["Right stick"], "Look around"],
+		[["Square"], "Handbrake"],
+		[["Circle"], "Horn"],
+		[["Triangle"], "Get out of / into the car"],
+		[["Cross"], "Jump (on foot)"],
+		[["L3"], "Run (on foot): press the left stick"],
+		[["D-pad left", "right"], "Left / right indicator"],
+		[["D-pad up"], "Headlights: automatic / on / off"],
+		[["D-pad down"], "Radio on / off"],
+		[["L1", "R1"], "Previous / next song"],
+		[["R3", "Touchpad"], "Change camera view"],
+		[["Options"], "Pause and this menu"],
+	]],
 	["Radio", [
 		[["O"], "Radio on / off"],
 		[["U", "I"], "Previous / next song"],
 		[["-", "="], "Volume down / up"],
-		[["C"], "Large radio screen on / off"],
-		[["X"], "Open the music folder"],
+		[["/"], "Switch between music files and live NZ stations"],
+		[["X"], "Open the music folder (your own live stations on live radio)"],
 	]],
 	["On foot", [
 		[["F"], "Get out of / into the car"],
@@ -419,6 +436,14 @@ func close() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# The controller's Options button pauses, just like Esc.
+	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
+		if visible:
+			close()
+		else:
+			open()
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	if event.physical_keycode == KEY_ESCAPE:

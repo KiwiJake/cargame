@@ -4,6 +4,7 @@ extends CharacterBody3D
 ## the driver gets back in.
 
 const Humanoid = preload("res://src/character/humanoid.gd")
+const Pad = preload("res://src/input/gamepad.gd")
 
 const WALK_SPEED := 1.7
 const RUN_SPEED := 5.0
@@ -93,16 +94,25 @@ func _physics_process(delta: float) -> void:
 		move.x += 1.0
 	if Input.is_physical_key_pressed(KEY_A):
 		move.x -= 1.0
-	var top_speed := RUN_SPEED if Input.is_physical_key_pressed(KEY_SHIFT) else WALK_SPEED
+	# The controller: left stick walks, right stick looks, L3 (press the left stick) runs.
+	var pad_move: Vector2 = Pad.left_stick()
+	if pad_move != Vector2.ZERO:
+		move = Vector2(pad_move.x, -pad_move.y)
+	var pad_look: Vector2 = Pad.right_stick()
+	if pad_look != Vector2.ZERO:
+		look_around(pad_look * 1000.0 * delta)
+	var running := Input.is_physical_key_pressed(KEY_SHIFT) or Pad.is_down(JOY_BUTTON_LEFT_STICK)
+	var top_speed := RUN_SPEED if running else WALK_SPEED
 	var wanted := Vector3.ZERO
 	if move != Vector2.ZERO:
+		var amount := minf(move.length(), 1.0)  # A light push of the stick walks slowly.
 		move = move.normalized()
-		wanted = Basis(Vector3.UP, _yaw) * Vector3(move.x, 0.0, -move.y) * top_speed
+		wanted = Basis(Vector3.UP, _yaw) * Vector3(move.x, 0.0, -move.y) * top_speed * amount
 	var grip := 14.0 if is_on_floor() else 3.0
 	velocity.x = move_toward(velocity.x, wanted.x, grip * delta)
 	velocity.z = move_toward(velocity.z, wanted.z, grip * delta)
 	if is_on_floor():
-		velocity.y = JUMP_SPEED if Input.is_physical_key_pressed(KEY_SPACE) else -0.5
+		velocity.y = JUMP_SPEED if Input.is_physical_key_pressed(KEY_SPACE) or Pad.is_down(JOY_BUTTON_A) else -0.5
 	else:
 		velocity.y -= GRAVITY * delta
 	move_and_slide()

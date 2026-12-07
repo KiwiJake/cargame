@@ -5,6 +5,7 @@ extends RigidBody3D
 
 const Spec = preload("res://src/vehicle/vehicle_spec.gd")
 const Gearbox = preload("res://src/vehicle/gearbox.gd")
+const Pad = preload("res://src/input/gamepad.gd")
 const Tyre = preload("res://src/vehicle/tyre_model.gd")
 const Visuals = preload("res://src/vehicle/car_visuals.gd")
 
@@ -23,6 +24,9 @@ var gearbox = Gearbox.new()
 ## When false, set the input_ values from code (used by the tests).
 var keyboard := true
 var input_forward := false
+## How far each pedal is pressed (0 to 1) when a controller drives; -1 means "use the keys".
+var pedal_forward := -1.0
+var pedal_back := -1.0
 var input_back := false
 var input_steer := 0.0  # +1 left, -1 right.
 var input_handbrake := false
@@ -105,7 +109,8 @@ func _physics_process(delta: float) -> void:
 	if keyboard:
 		_read_keyboard()
 	var speed := forward_speed()
-	var pedals: Dictionary = gearbox.update(input_forward, input_back, speed, delta)
+	var pedals: Dictionary = gearbox.update(input_forward, input_back, speed, delta,
+		pedal_forward, pedal_back)
 	var throttle: float = pedals["throttle"]
 	var brake: float = pedals["brake"]
 	var drive := 0.0
@@ -139,6 +144,18 @@ func _read_keyboard() -> void:
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
 		input_steer -= 1.0
 	input_handbrake = Input.is_physical_key_pressed(KEY_SPACE)
+	# A controller adds to the keyboard: triggers for the pedals, the left stick to steer.
+	pedal_forward = -1.0
+	pedal_back = -1.0
+	if Pad.connected():
+		pedal_forward = maxf(Pad.accelerate(), 1.0 if input_forward else 0.0)
+		pedal_back = maxf(Pad.brake(), 1.0 if input_back else 0.0)
+		input_forward = pedal_forward > 0.0
+		input_back = pedal_back > 0.0
+		var wheel := Pad.steer()
+		if absf(wheel) > 0.0:
+			input_steer = -wheel
+		input_handbrake = input_handbrake or Pad.handbrake()
 
 
 func _steer(speed: float, delta: float) -> void:

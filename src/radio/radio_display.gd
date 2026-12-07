@@ -41,7 +41,7 @@ func _draw() -> void:
 	_button(font, Rect2(466, 196, 160, 66), "I", "next")
 	_button(font, Rect2(642, 196, 158, 66), "X", "folder")
 	_button(font, Rect2(836, 52, 152, 66), "O", "on/off")
-	_button(font, Rect2(836, 134, 152, 66), "C", "screen")
+	_button(font, Rect2(836, 134, 152, 66), "/", "source")
 	draw_string(font, Vector2(40, 288), "VOLUME   -  /  =", HORIZONTAL_ALIGNMENT_LEFT, 240, 22, CYAN)
 
 
@@ -94,21 +94,29 @@ func _draw_screen(font: Font) -> void:
 	if radio == null:
 		return
 	var on: bool = radio.playing
-	if radio.tracks.is_empty():
-		_text(font, Vector2(left, SCREEN_AT.position.y + 62), "NO MUSIC FOUND", width, 46, LAVENDER)
-		_text(font, Vector2(left, SCREEN_AT.position.y + 100), "PRESS X FOR THE MUSIC FOLDER", width, 26, CYAN)
+	if radio.count() == 0:
+		if radio.live:
+			_text(font, Vector2(left, SCREEN_AT.position.y + 62), "NO STATIONS", width, 46, LAVENDER)
+			_text(font, Vector2(left, SCREEN_AT.position.y + 100), String(radio.live_radio.list_message).to_upper(), width, 26, CYAN)
+		else:
+			_text(font, Vector2(left, SCREEN_AT.position.y + 62), "NO MUSIC FOUND", width, 46, LAVENDER)
+			_text(font, Vector2(left, SCREEN_AT.position.y + 100), "PRESS X FOR THE MUSIC FOLDER", width, 26, CYAN)
 	elif not on:
 		_text(font, Vector2(left, SCREEN_AT.position.y + 70), "RADIO OFF", width, 46, LAVENDER_DIM)
 		_text(font, Vector2(left, SCREEN_AT.position.y + 104), "PRESS O TO PLAY", width, 26, LAVENDER_DIM)
 	else:
-		_text(font, Vector2(left, SCREEN_AT.position.y + 28), "MUSIC", 120, 22, CYAN)
+		_text(font, Vector2(left, SCREEN_AT.position.y + 28), String(radio.source_label()), 120, 22, CYAN)
 		_text(font, Vector2(left + width - 200, SCREEN_AT.position.y + 28),
-			"%d / %d" % [radio.index + 1, radio.tracks.size()], 200, 22, CYAN, HORIZONTAL_ALIGNMENT_RIGHT)
+			"%d / %d" % [radio.position_number(), radio.count()], 200, 22, CYAN, HORIZONTAL_ALIGNMENT_RIGHT)
 		var title: String = String(radio.current_title()).to_upper()
 		var size_now := 52
 		while size_now > 28 and font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, size_now).x > width:
 			size_now -= 2
 		_text(font, Vector2(left, SCREEN_AT.position.y + 82), title, width, size_now, LAVENDER)
+		if radio.live:
+			_text(font, Vector2(left, SCREEN_AT.position.y + 118), String(radio.live_status()), width, 18, CYAN)
+			_draw_grid()
+			return
 		var length: float = radio.length()
 		var done := clampf(radio.elapsed() / length, 0.0, 1.0) if length > 0.0 else 0.0
 		draw_rect(Rect2(left, SCREEN_AT.position.y + 100, width, 6), LAVENDER_DIM)
@@ -117,7 +125,11 @@ func _draw_screen(font: Font) -> void:
 			_text(font, Vector2(left, SCREEN_AT.position.y + 118), _clock(radio.elapsed()), 100, 18, CYAN)
 			_text(font, Vector2(left + width - 100, SCREEN_AT.position.y + 118), _clock(length), 100, 18,
 				CYAN, HORIZONTAL_ALIGNMENT_RIGHT)
-	# Dot-matrix look: a fine dark grid over the lit letters.
+	_draw_grid()
+
+
+## Dot-matrix look: a fine dark grid over the lit letters.
+func _draw_grid() -> void:
 	var grid := Color(GLASS.r, GLASS.g, GLASS.b, 0.72)
 	var x := SCREEN_AT.position.x
 	while x < SCREEN_AT.end.x:

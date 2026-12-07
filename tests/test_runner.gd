@@ -24,7 +24,7 @@ const SCRIPTS := [
 	"res://src/vehicle/car_visuals.gd", "res://src/vehicle/car_camera.gd",
 	"res://src/view/speedometer.gd", "res://src/view/drive_hud.gd",
 	"res://src/view/pause_menu.gd",
-	"res://src/view/menu_theme.gd",
+	"res://src/view/menu_theme.gd", "res://src/input/gamepad.gd",
 	"res://src/streaming/cell_grid.gd", "res://src/streaming/cell_store.gd",
 	"res://src/streaming/street_index.gd", "res://src/streaming/chunk_builder.gd",
 	"res://src/streaming/road_chunk.gd", "res://src/streaming/world_streamer.gd",
@@ -41,7 +41,7 @@ const SCRIPTS := [
 	"res://src/street/street_library.gd",
 	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
 	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd",
-	"res://src/radio/radio_player.gd", "res://src/radio/radio_display.gd", "res://src/radio/radio_screen.gd",
+	"res://src/radio/radio_player.gd", "res://src/radio/live_radio.gd", "res://src/radio/radio_display.gd", "res://src/radio/radio_screen.gd",
 	"res://src/main.gd",
 ]
 const TEMP := "user://selftest"
@@ -108,7 +108,7 @@ func _ready() -> void:
 				_test_modern_house_and_roads,
 				_test_photo_house, _test_climate,
 				_test_saved_places,
-				_test_street_edges, _test_heritage_pub, _test_radio]:
+				_test_street_edges, _test_heritage_pub, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -439,6 +439,68 @@ func _test_photo_house() -> bool:
 	if builder.driveways.size() == 1:
 		var gate: Vector2 = builder.driveways[0][0]
 		_check(gate.y > 500.0 and gate.y < 515.0, "photo house driveway faces the viewer")
+	return true
+
+
+## A sharp crest in the hill data is rounded off under a road, not laid on as a ridge.
+func _test_road_crest() -> bool:
+	var fake := GDScript.new()
+	fake.source_code = "extends RefCounted\nfunc height(lat, lon):\n\treturn 20.0 - 0.05 * absf(lat)\n"
+	fake.reload()
+	var terrain = load("res://src/terrain/height_grid.gd").new()
+	# Hill height 20 m with a crest along z = 500: it falls 5 cm for each metre either side.
+	terrain.setup(fake.new(), func(p: Vector2) -> Array: return [p.y - 500.0, p.x])
+	terrain.add_roads([{"width": 7.0,
+		"points": PackedVector2Array([Vector2(300, 100), Vector2(300, 900)])}])
+	var crest: float = terrain.road_height(Vector2(300, 500))
+	_check(crest < 19.5 and crest > 17.5, "a road rounds off a crest in the hills: %.2f m instead of 20" % crest)
+	var slope: float = terrain.road_height(Vector2(300, 300))
+	_check(absf(slope - 10.0) < 0.2, "a steady slope is not changed by the rounding: %.2f m" % slope)
+	return true
+
+
+## Live radio helpers: station lists are filtered to playable MP3 streams, addresses are split
+## correctly, and MP3 frames are found. (No internet is needed.)
+func _test_live_radio() -> bool:
+	var live = load("res://src/radio/live_radio.gd")
+	var text := '[{"name":"Good FM","url_resolved":"http://a.example/live","codec":"MP3","bitrate":128,"lastcheckok":1,"state":"Auckland"},' \
+		+ '{"name":"Aac Radio","url_resolved":"http://b.example/live","codec":"AAC","lastcheckok":1},' \
+		+ '{"name":"Dead FM","url_resolved":"http://c.example/live","codec":"MP3","lastcheckok":0},' \
+		+ '{"name":"Playlist","url_resolved":"http://d.example/live.m3u8","codec":"MP3","lastcheckok":1},' \
+		+ '{"name":"good fm","url_resolved":"http://e.example/other","codec":"MP3","lastcheckok":1}]'
+	var found: Array = live.parse_stations(text)
+	_check(found.size() == 1 and found[0]["name"] == "Good FM", "only the working MP3 station is kept: %s" % [found])
+	_check(live.parse_stations("not json").is_empty(), "a broken station list gives no stations")
+	var mine: Array = live.parse_custom("# note\nMy Station | https://x.example/stream\nbad line\nNo Address |\n")
+	_check(mine.size() == 1 and mine[0]["url"] == "https://x.example/stream", "own stations are read from the text file")
+	var parts: Dictionary = live.parse_url("https://radio.example:8443/live/stream.mp3")
+	_check(parts["tls"] and parts["host"] == "radio.example" and parts["port"] == 8443 and parts["path"] == "/live/stream.mp3", "https address split")
+	var plain: Dictionary = live.parse_url("http://radio.example")
+	_check(not plain["tls"] and plain["port"] == 80 and plain["path"] == "/", "plain address gets port 80 and path /")
+	_check(live.parse_url("ftp://x").is_empty(), "other address types are refused")
+	_check(live.redirect_target(plain, "/next") == "http://radio.example:80/next", "redirect to a path on the same host")
+	_check(live.redirect_target(plain, "https://other.example/s") == "https://other.example/s", "redirect to a full address")
+	var bytes := PackedByteArray([1, 2, 3, 0xFF, 0xFB, 0x90, 0x44, 9, 9, 0xFF, 0xFB, 0x90, 0x44, 0])
+	_check(live.next_frame_start(bytes, 0) == 3, "finds the first MP3 frame")
+	_check(live.next_frame_start(bytes, 4) == 9, "finds the next MP3 frame")
+	_check(live.next_frame_start(PackedByteArray([1, 2, 3, 4, 5, 6]), 0) == -1, "no frame in junk bytes")
+	return true
+
+
+## Controller pedals: a light squeeze gives a small throttle, keys still give the full amount, and
+## the pad code is quiet when no controller is plugged in.
+func _test_gamepad() -> bool:
+	var gearbox = load("res://src/vehicle/gearbox.gd").new()
+	var keys: Dictionary = gearbox.update(true, false, 10.0, 0.016)
+	_check(keys["throttle"] == 1.0 and keys["brake"] == 0.0, "keys still give a full throttle")
+	var light: Dictionary = gearbox.update(true, false, 10.0, 0.016, 0.3, 0.0)
+	_check(is_equal_approx(light["throttle"], 0.3), "a light trigger gives 0.3 throttle: %s" % light["throttle"])
+	var braking: Dictionary = gearbox.update(false, true, 10.0, 0.016, 0.0, 0.6)
+	_check(is_equal_approx(braking["brake"], 0.6) and braking["throttle"] == 0.0, "a half-pressed brake trigger brakes by 0.6")
+	var pad = load("res://src/input/gamepad.gd")
+	if not pad.connected():
+		_check(pad.steer() == 0.0 and pad.accelerate() == 0.0 and pad.left_stick() == Vector2.ZERO,
+			"with no controller the pad reads zero")
 	return true
 
 
@@ -1447,6 +1509,18 @@ func _test_structures() -> bool:
 	for vertex in bridge.vertices:
 		lowest = minf(lowest, vertex.y)
 	_check(lowest < -7.0 and not bridge.solid.is_empty(), "a bridge has piers and side walls")
+	var steel := 0
+	var kerb := 0
+	for tint in bridge.colors:
+		if tint.is_equal_approx(bridge.STEEL):
+			steel += 1
+		elif tint.is_equal_approx(bridge.KERB_COLOR):
+			kerb += 1
+	_check(steel > 0 and kerb > 0, "a bridge has a steel rail on a concrete kerb: %d steel, %d kerb vertices" % [steel, kerb])
+	var crash_height := 0.0
+	for vertex in bridge.solid:
+		crash_height = maxf(crash_height, vertex.y)
+	_check(crash_height >= 0.8, "the bridge crash wall is still tall enough to stop a car")
 
 	# A bridge crossing a road is raised so that the road fits under it.
 	var long_roads := [

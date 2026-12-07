@@ -3,7 +3,7 @@ extends Node3D
 ## dashboard (the model's parts named NZX_radio and NZX_radio_*); this puts the stereo's
 ## faceplate in front of that recess and hides the model's plain placeholder screen and
 ## knobs. In a car without that recess it hangs on a small stand at the middle of the
-## dashboard instead. The same picture can also be shown large in the corner (C).
+## dashboard instead.
 ## Add as a child of the car, then call build().
 
 const Display = preload("res://src/radio/radio_display.gd")
@@ -17,12 +17,8 @@ const HIDE_PARTS: Array[String] = ["NZX_radio_screen", "NZX_radio_knob_a", "NZX_
 const FALLBACK_FROM_EYES := Vector3(-0.68, -0.22, -0.84)
 const REFRESH := 0.5
 
-## Kept when the car is reset: whether the large picture is showing.
-static var large_on := false
-
 var _view: SubViewport
 var _display
-var _large: CanvasLayer
 var _wait := 0.0
 
 
@@ -43,17 +39,6 @@ func build(eye: Vector3, radio: Node, car: Node3D = null) -> void:
 		rotation = Vector3(-0.04, 0.3, 0.0)
 	_add_faceplate(not mounted)
 
-	_large = CanvasLayer.new()
-	add_child(_large)
-	var picture := TextureRect.new()
-	picture.texture = _view.get_texture()
-	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	picture.custom_minimum_size = Display.SIZE * 0.6
-	picture.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT,
-		Control.PRESET_MODE_MINSIZE, 16)
-	_large.add_child(picture)
-	_large.visible = large_on
 	_refresh()
 
 
@@ -104,13 +89,6 @@ func _process(delta: float) -> void:
 	if _wait <= 0.0:
 		_wait = REFRESH
 		_refresh()
-
-
-## Shows or hides the large picture and says what it did.
-func toggle_large() -> String:
-	large_on = not large_on
-	_large.visible = large_on
-	return "Radio: large screen on" if large_on else "Radio: large screen off"
 
 
 func _refresh() -> void:

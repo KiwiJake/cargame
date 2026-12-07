@@ -3,6 +3,7 @@ extends Node3D
 ## setup panel appears only when there is no map data yet, or from the menu.
 
 const ConfigLoader = preload("res://src/map/config_loader.gd")
+const Pad = preload("res://src/input/gamepad.gd")
 const Registry = preload("res://src/map/provider_registry.gd")
 const Budget = preload("res://src/map/request_budget.gd")
 const WorldFrame = preload("res://src/geo/world_frame.gd")
@@ -118,6 +119,7 @@ func _ready() -> void:
 	_streamer = Streamer.new()
 	add_child(_streamer)
 	_add_radio_player()
+	Input.joy_connection_changed.connect(_on_pad_changed)
 	_streamer.apply_sky(_atmosphere.state())
 	_car_camera = CarCamera.new()
 	add_child(_car_camera)
@@ -326,6 +328,9 @@ func _physics_process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton and event.pressed:
+		_pad_button(event.button_index)
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	if event.physical_keycode == KEY_R:
@@ -363,6 +368,43 @@ func _unhandled_input(event: InputEvent) -> void:
 		_headlight_mode = (_headlight_mode + 1) % 3
 		_notify(["Headlights: automatic", "Headlights: on", "Headlights: off"][_headlight_mode], 3.0)
 		_on_sky_changed(_atmosphere.state())
+
+
+## A controller button was pressed (PS4: Triangle = Y, Circle = B, Square = X, Cross = A).
+## The pedals, steering, sticks, horn and handbrake are read continuously elsewhere.
+func _pad_button(button: int) -> void:
+	match button:
+		JOY_BUTTON_Y:
+			_toggle_car()
+		JOY_BUTTON_RIGHT_STICK, JOY_BUTTON_TOUCHPAD:
+			_change_view()
+		JOY_BUTTON_DPAD_LEFT:
+			if _car_lights != null and not _on_foot:
+				_car_lights.toggle_left()
+		JOY_BUTTON_DPAD_RIGHT:
+			if _car_lights != null and not _on_foot:
+				_car_lights.toggle_right()
+		JOY_BUTTON_DPAD_UP:
+			if not _on_foot:
+				_headlight_mode = (_headlight_mode + 1) % 3
+				_notify(["Headlights: automatic", "Headlights: on", "Headlights: off"][_headlight_mode], 3.0)
+				_on_sky_changed(_atmosphere.state())
+		JOY_BUTTON_DPAD_DOWN:
+			if _radio != null:
+				_radio_key(KEY_O)
+		JOY_BUTTON_LEFT_SHOULDER:
+			if _radio != null:
+				_radio_key(KEY_U)
+		JOY_BUTTON_RIGHT_SHOULDER:
+			if _radio != null:
+				_radio_key(KEY_I)
+
+
+func _on_pad_changed(_device: int, connected: bool) -> void:
+	if connected:
+		_notify("Controller connected. Triggers drive and brake, left stick steers.", 5.0)
+	elif not Pad.connected():
+		_notify("Controller disconnected. The keyboard still works.", 4.0)
 
 
 ## M: the building in the middle of the view becomes the house modelled from photos,
@@ -612,7 +654,7 @@ func _add_radio_screen() -> void:
 	_radio_screen.build(_car.spec.eye_position, _radio, _car)
 
 
-## Radio keys: O on/off, U and I previous and next song, - and = volume, C large screen,
+## Radio keys: O on/off, U and I previous and next song, - and = volume,
 ## X opens the music folder. Returns true if the key was one of them.
 func _radio_key(key: int) -> bool:
 	if _car == null:
@@ -629,13 +671,11 @@ func _radio_key(key: int) -> bool:
 			_notify(_radio.change_volume(1), 2.0)
 		KEY_MINUS:
 			_notify(_radio.change_volume(-1), 2.0)
-		KEY_C:
-			if _radio_screen == null:
-				return false
-			_notify(_radio_screen.toggle_large(), 2.0)
+		KEY_SLASH:
+			_notify(_radio.switch_source(), 4.0)
 		KEY_X:
 			_radio.open_folder()
-			_notify("Opening the music folder", 3.0)
+			_notify("Opening the folder", 3.0)
 		_:
 			return false
 	return true
@@ -768,13 +808,13 @@ func _update_sound(delta: float) -> void:
 		"rpm": rpm,
 		"throttle": 1.0 if _car.input_forward and not _on_foot else 0.0,
 		"rain": float(_atmosphere.state().get("rain", 0.0)),
-		"horn": Input.is_physical_key_pressed(KEY_H),
+		"horn": Input.is_physical_key_pressed(KEY_H) or Pad.horn(),
 		"skid": _skid_amount(),
 		"walk_speed": _walk_speed(),
 	})
 	if _car_lights != null and not _on_foot:
 		var braking: bool = _car.input_back and _car.forward_speed() > 0.5 \
-			or Input.is_physical_key_pressed(KEY_SPACE)
+			or Input.is_physical_key_pressed(KEY_SPACE) or Pad.handbrake()
 		_car_lights.update(delta, _car.steer_angle, braking)
 
 
@@ -785,7 +825,7 @@ func _skid_amount() -> float:
 	var sideways: float = absf(_car.linear_velocity.dot(_car.global_basis.x))
 	var speed: float = _car.speed_kmh()
 	var slide := clampf((sideways - 2.5) / 5.0, 0.0, 1.0)
-	if Input.is_physical_key_pressed(KEY_SPACE) and speed > 25.0:
+	if (Input.is_physical_key_pressed(KEY_SPACE) or Pad.handbrake()) and speed > 25.0:
 		slide = maxf(slide, 0.7)
 	return slide if speed > 15.0 else 0.0
 
