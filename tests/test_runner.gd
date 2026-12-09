@@ -41,7 +41,7 @@ const SCRIPTS := [
 	"res://src/street/street_library.gd",
 	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
 	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd",
-	"res://src/radio/radio_player.gd", "res://src/radio/live_radio.gd", "res://src/radio/radio_display.gd", "res://src/radio/radio_screen.gd",
+	"res://src/radio/radio_player.gd", "res://src/character/car_entry.gd", "res://src/vehicle/car_doors.gd", "res://src/vehicle/car_windows.gd", "res://src/radio/live_radio.gd", "res://src/radio/radio_display.gd", "res://src/radio/radio_screen.gd",
 	"res://src/main.gd",
 ]
 const TEMP := "user://selftest"
@@ -108,7 +108,7 @@ func _ready() -> void:
 				_test_modern_house_and_roads,
 				_test_photo_house, _test_climate,
 				_test_saved_places,
-				_test_street_edges, _test_heritage_pub, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest]:
+				_test_street_edges, _test_heritage_pub, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest, _test_car_entry, _test_car_windows]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -439,6 +439,141 @@ func _test_photo_house() -> bool:
 	if builder.driveways.size() == 1:
 		var gate: Vector2 = builder.driveways[0][0]
 		_check(gate.y > 500.0 and gate.y < 515.0, "photo house driveway faces the viewer")
+	return true
+
+
+## Climbing into and out of the car: the person ends in the seat (or at the door), ducking on the
+## way, in about a second.
+func _test_car_entry() -> bool:
+	var car := Node3D.new()
+	add_child(car)
+	var fake := GDScript.new()
+	fake.source_code = "extends Node3D\nvar last_feet := Vector3.ZERO\nvar last_head := 0.0\n" \
+		+ "var min_head := 99.0\nfunc current_yaw():\n\treturn 0.0\nfunc current_pitch():\n\treturn 0.0\n" \
+		+ "func animate(_delta, feet, _yaw, _body, _pitch, head, _speed):\n\tglobal_position = feet\n" \
+		+ "\tlast_feet = feet\n\tlast_head = head\n\tmin_head = minf(min_head, head)\n"
+	fake.reload()
+	var walker = fake.new()
+	add_child(walker)
+	walker.global_position = Vector3(2.5, 0.0, 0.0)
+	var eye := Vector3(0.37, 0.62, 0.15)
+	var door := Vector3(1.5, -0.5, 0.15)
+	var entry = load("res://src/character/car_entry.gd").new()
+	entry.start(true, car, walker, 1.0, eye.x, door, eye)
+	var steps := 0
+	while entry.update(1.0 / 60.0) and steps < 400:
+		steps += 1
+	var seat: Vector3 = car.to_global(Vector3(eye.x, eye.y - 1.18, eye.z))
+	_check(not entry.active and steps > 165 and steps < 195, "climbing in takes about three seconds: %d steps" % steps)
+	_check(walker.last_feet.distance_to(seat) < 0.01, "the person ends in the seat")
+	_check(absf(walker.last_head - 1.18) < 0.001 and walker.min_head < 1.3, "the head ducks, then ends at sitting height")
+	entry.start(false, car, walker, 1.0, eye.x, door, eye)
+	steps = 0
+	while entry.update(1.0 / 60.0) and steps < 400:
+		steps += 1
+	_check(walker.last_feet.distance_to(door) < 0.01 and absf(walker.last_head - 1.62) < 0.001,
+		"climbing out ends standing at the door")
+	_check(entry.door_amount(0.0) == 0.0 and entry.door_amount(0.5) > 0.99 and entry.door_amount(1.0) < 0.01,
+		"the door is shut, open while climbing out, then shut again")
+	# Getting in reaches for the handle before the door opens, and lets go once it has swung away.
+	entry.kind = "in"
+	_check(entry.reach_amount(0.05) == 0.0 and entry.reach_amount(0.3) > 0.99 and entry.reach_amount(0.6) == 0.0,
+		"the arm reaches for the handle, holds it, then lets go")
+	_check(entry.door_amount(0.27) == 0.0 and entry.door_amount(0.6) > 0.99,
+		"the door only starts to open once the hand is on the handle")
+	var person = load("res://src/character/humanoid.gd").new()
+	add_child(person)
+	var handle_point: Vector3 = person.to_global(Vector3(0.35, 1.1, -0.35))
+	person.pose_walk(0.0, 0.016)
+	person.reach_for(handle_point, 1.0)
+	var hand: Vector3 = person._fore[1].to_global(Vector3(0.0, -0.27, 0.0))
+	_check(hand.distance_to(handle_point) < 0.03, "a reaching hand ends on the handle: %.3f m away" % hand.distance_to(handle_point))
+	person.pose_walk(0.0, 0.016)
+	person.reach_for(handle_point, 0.0)
+	_check(absf(person.torso.basis.get_euler().x) < 0.01, "the body straightens once the reach is over")
+	person.queue_free()
+	# A door built on a box-shaped body opens outward and shuts again.
+	var body := MeshInstance3D.new()
+	body.name = "BODY_shell_2"
+	var box := BoxMesh.new()
+	box.size = Vector3(1.7, 1.0, 4.0)
+	body.mesh = box
+	car.add_child(body)
+	var doors = load("res://src/vehicle/car_doors.gd").new()
+	car.add_child(doors)
+	doors.build(car, 0.15)
+	_check(doors.built, "doors are built on the body")
+	doors.set_open(1.0, 1.0)
+	var hinge: Node3D = doors._hinges[1.0]
+	_check(hinge.rotation.y > 1.0 and absf(hinge.position.x - 0.85) < 0.05, "the right door hinges on the body's side and swings outward")
+	var tip: Vector3 = hinge.to_global(Vector3(0, 0, 1.0))
+	_check(tip.x > 1.5, "an open right door's rear edge is out beside the car: x %.2f" % tip.x)
+	doors.close_all()
+	_check(absf(hinge.rotation.y) < 0.001, "close_all shuts the door")
+	_check(not doors._gaps[1.0].visible, "no doorway shows round a shut door")
+	doors.set_open(-1.0, 1.0)
+	_check(doors._hinges[-1.0].rotation.y < -1.0, "the left door swings the other way")
+	car.queue_free()
+	walker.queue_free()
+	return true
+
+
+## The side windows are cut out of the glass and slide down into the doors.
+func _test_car_windows() -> bool:
+	var car := Node3D.new()
+	add_child(car)
+	var glass := MeshInstance3D.new()
+	glass.name = "GLASS_2"
+	var vertices := PackedVector3Array([
+		# Right side window (faces +x), left side window (faces -x), windscreen (faces -z).
+		Vector3(0.7, 0.9, -0.5), Vector3(0.7, 1.3, -0.5), Vector3(0.7, 0.9, 0.5),
+		Vector3(-0.7, 0.9, -0.5), Vector3(-0.7, 0.9, 0.5), Vector3(-0.7, 1.3, -0.5),
+		Vector3(-0.6, 0.9, -1.0), Vector3(0.6, 0.9, -1.0), Vector3(0.0, 1.3, -1.0)])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	glass.mesh = mesh
+	car.add_child(glass)
+	var windows = load("res://src/vehicle/car_windows.gd").new()
+	car.add_child(windows)
+	var made: int = windows.build(car)
+	_check(made == 2, "both side windows are cut out of the glass: %d panes" % made)
+	_check(glass.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == 3, "the windscreen stays in the glass")
+	var side_glass := (car.get_node("SideWindowR") as MeshInstance3D).mesh.surface_get_material(0) as StandardMaterial3D
+	var screen_glass := glass.mesh.surface_get_material(0) as StandardMaterial3D
+	_check(side_glass != null and screen_glass != null and side_glass.albedo_color.a > screen_glass.albedo_color.a + 0.3
+		and side_glass.albedo_color.v < 0.1, "side windows are tinted dark, the windscreen only lightly")
+	var pane: MeshInstance3D = car.get_node("SideWindowR")
+	windows.amount = 1.0
+	windows.apply()
+	_check(pane.position.y < -0.05 and not pane.visible and absf(pane.scale.y - 1.0) < 0.001, "a lowered window has slid down out of sight without squashing")
+	windows.amount = 0.5
+	windows.apply()
+	_check(pane.position.y < -0.01 and pane.position.y > -0.6 and pane.visible and absf(pane.scale.y - 1.0) < 0.001, "half way down it has moved half way, full size")
+	windows.amount = 0.0
+	windows.apply()
+	_check(pane.visible and absf(pane.position.y) < 0.001, "and comes back up")
+	_check(windows.toggle() and windows.down and not windows.toggle(), "toggle goes down, then up")
+	car.queue_free()
+	# A car with its glass listed in car_data draws windows from that list.
+	var fake := GDScript.new()
+	fake.source_code = "extends Node3D\nvar car_data := {\"window_glass\": {\"right\": [[[0.7, 0.3, 0.5], [0.6, 0.7, 0.0], [0.7, 0.3, -0.5]]], \"front\": [[[0.5, 0.4, -1.0], [-0.5, 0.4, -1.0], [0.0, 0.7, -0.5]]]}}\n"
+	fake.reload()
+	var listed = fake.new()
+	add_child(listed)
+	var listed_windows = load("res://src/vehicle/car_windows.gd").new()
+	listed.add_child(listed_windows)
+	_check(listed_windows.build(listed) == 1, "windows are drawn from the glass listed in car_data.json")
+	_check(listed.has_node("WindowFront") and listed.has_node("WindowRight"), "windscreen and side window exist")
+	var listed_pane: MeshInstance3D = listed.get_node("WindowRight")
+	_check(listed_pane.mesh.surface_get_material(0).cull_mode == BaseMaterial3D.CULL_DISABLED, "the glass shows from inside and out")
+	listed_windows.amount = 0.5
+	listed_windows.apply()
+	var cutter := listed_pane.material_override as ShaderMaterial
+	_check(cutter != null and float(cutter.get_shader_parameter("drop")) > 0.0, "a sinking window has its lower part cut away at the door slot")
+	listed.queue_free()
 	return true
 
 

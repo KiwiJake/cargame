@@ -37,6 +37,8 @@ var live := false
 var live_radio: Node
 ## False while the player is out of the car: the song carries on silently.
 var audible := true
+## How loud the radio is heard, 0 to 1 (1 inside the car; less from outside with a window down).
+var _gain := 1.0
 
 
 func _ready() -> void:
@@ -300,21 +302,28 @@ func _on_finished() -> void:
 
 ## Called by the game: the radio is only heard from inside the car.
 func set_audible(value: bool) -> void:
-	if value == audible:
+	set_loudness(1.0 if value else 0.0)
+
+
+## How loudly the radio is heard, from 0 (silent) to 1 (as in the car).
+func set_loudness(gain: float) -> void:
+	gain = clampf(gain, 0.0, 1.0)
+	if absf(gain - _gain) < 0.004 and (gain > 0.002) == audible:
 		return
-	audible = value
+	_gain = gain
+	audible = gain > 0.002
 	_apply_volume()
 
 
 func _apply_volume() -> void:
 	if live_radio != null:
 		live_radio.set_volume_db(-80.0 if not audible else linear_to_db(
-			maxf(volume * volume * Settings.level("master"), 0.0001)))
+			maxf(volume * volume * Settings.level("master") * _gain, 0.0001)))
 	if _player != null and not audible:
 		_player.volume_db = -80.0
 	elif _player != null:
 		# Quiet by default: a quarter of the way down the slider is already a clear sound.
-		_player.volume_db = linear_to_db(maxf(volume * volume * Settings.level("master"), 0.0001))
+		_player.volume_db = linear_to_db(maxf(volume * volume * Settings.level("master") * _gain, 0.0001))
 
 
 func _load_settings() -> void:

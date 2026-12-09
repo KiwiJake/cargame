@@ -6,8 +6,10 @@ const SoundSettings = preload("res://src/audio/sound_settings.gd")
 const Places = preload("res://src/map/places.gd")
 const SavedPlaces = preload("res://src/save/saved_places.gd")
 const MenuTheme = preload("res://src/view/menu_theme.gd")
+const CarChoice = preload("res://vehicles/runtime/car_choice.gd")
 
 signal reset_pressed
+signal car_chosen(folder: String)
 signal map_data_pressed
 signal download_area_pressed
 signal automatic_changed(enabled: bool)
@@ -26,6 +28,7 @@ const CONTROL_GROUPS := [
 		[["H"], "Horn"],
 		[["Q", "E"], "Left / right indicator"],
 		[["Z"], "Hazard lights"],
+		[["C"], "Windows down / up (with the window down you hear the radio outside, fading as you walk away)"],
 		[["K"], "Headlights: automatic / on / off"],
 		[["R"], "Reset the car"],
 		[["V"], "Change camera view"],
@@ -38,13 +41,14 @@ const CONTROL_GROUPS := [
 		[["Right stick"], "Look around"],
 		[["Square"], "Handbrake"],
 		[["Circle"], "Horn"],
-		[["Triangle"], "Get out of / into the car"],
+		[["Triangle"], "Get into / out of the car"],
 		[["Cross"], "Jump (on foot)"],
 		[["L3"], "Run (on foot): press the left stick"],
-		[["D-pad left", "right"], "Left / right indicator"],
+		[["L1", "R1"], "Left / right indicator"],
+		[["Share"], "Windows down / up"],
 		[["D-pad up"], "Headlights: automatic / on / off"],
 		[["D-pad down"], "Radio on / off"],
-		[["L1", "R1"], "Previous / next song"],
+		[["D-pad left", "right"], "Previous / next song"],
 		[["R3", "Touchpad"], "Change camera view"],
 		[["Options"], "Pause and this menu"],
 	]],
@@ -56,7 +60,7 @@ const CONTROL_GROUPS := [
 		[["X"], "Open the music folder (your own live stations on live radio)"],
 	]],
 	["On foot", [
-		[["F"], "Get out of / into the car"],
+		[["F"], "Get into / out of the car. Use the right-hand door to drive"],
 		[["W", "A", "S", "D"], "Walk"],
 		[["Shift"], "Run"],
 		[["Space"], "Jump"],
@@ -137,6 +141,7 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.name = "Game"
 	tabs.add_child(box)
+	_add_cars_tab(tabs)
 	_add_sound_tab(tabs)
 	_add_travel_tab(tabs)
 	_add_controls_tab(tabs)
@@ -364,6 +369,29 @@ func _on_go_to_position() -> void:
 
 
 ## The Sound tab: one slider for each kind of sound, remembered between games.
+## One button for each car in vehicles/imported, plus the game's own car. Picking one puts you in
+## that car at your current spot, and the game remembers the choice.
+func _add_cars_tab(tabs: TabContainer) -> void:
+	var page := VBoxContainer.new()
+	page.name = "Cars"
+	tabs.add_child(page)
+	_heading(page, "Choose your car")
+	var current := CarChoice.current_folder()
+	var options := [{"folder": "", "name": "Standard car"}]
+	options.append_array(CarChoice.available())
+	for option: Dictionary in options:
+		var folder := str(option["folder"])
+		var label := str(option["name"])
+		if folder == current:
+			label += "   (driving now)"
+		_button(page, label, _on_car_picked.bind(folder))
+
+
+func _on_car_picked(folder: String) -> void:
+	close()
+	car_chosen.emit(folder)
+
+
 func _add_sound_tab(tabs: TabContainer) -> void:
 	var page := VBoxContainer.new()
 	page.name = "Sound"

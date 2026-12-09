@@ -251,7 +251,7 @@ func _corner(id: int, centre: Vector2, a: Dictionary, b: Dictionary) -> void:
 ## A bed of bark or stone chips between the kerb and the footpath, with low round shrubs,
 ## and a row of big clipped bushes behind the footpath.
 func _garden(random: RandomNumberGenerator, back: PackedVector2Array,
-		inner: PackedVector2Array, outer: PackedVector2Array, walk_sign: float) -> void:
+		inner: PackedVector2Array, outer: PackedVector2Array, _walk_sign: float) -> void:
 	var ground: Color = CHIPS if random.randf() < 0.4 else BARK
 	var layer := _layer(ground)
 	var middle := Vector2.ZERO

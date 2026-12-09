@@ -10,6 +10,8 @@ const LOOK_SPEED := 0.003
 const SCENERY_MASK := 1 | 2 | 4
 
 var chase := false
+## True when sitting in the passenger seat: the eyes are on the other side of the car.
+var passenger := false
 var _car  # The car node being followed.
 var _look := Vector2.ZERO  # yaw, pitch
 
@@ -86,5 +88,7 @@ func _apply(car_transform: Transform3D) -> void:
 		look_at(target, Vector3.UP)
 	else:
 		var eyes: Vector3 = _car.spec.eye_position
+		if passenger:
+			eyes.x = -eyes.x
 		var head := Basis.from_euler(Vector3(_look.y - 0.04, _look.x, 0.0))
 		global_transform = car_transform * Transform3D(head, eyes)

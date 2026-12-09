@@ -18,6 +18,8 @@ const FOREARM := 0.27
 const SHOULDER_HEIGHT := 0.50  # Above the hips, in the torso's frame.
 const SHOULDER_WIDTH := 0.21
 const HIP_WIDTH := 0.10
+## How far the body leans (radians) towards a door handle it is reaching for.
+const REACH_LEAN := 0.35
 const SEAT_LEAN := 0.2  # Radians the back leans, when sitting.
 ## Height of the eyes above the hips when sitting upright.
 const SEATED_EYE_ABOVE_HIPS := 0.69
@@ -37,6 +39,8 @@ var _fore: Array[Node3D] = []
 var _thigh: Array[Node3D] = []
 var _shin: Array[Node3D] = []
 var _phase := 0.0
+var _reach_arm := 1
+var _reach_amount := 0.0
 var _seat_root := Vector3.ZERO
 var _grip_hands: Array[MeshInstance3D] = []  # Curled hands, made when first holding a wheel.
 var _cockpit_hidden: Array[Node3D] = []  # Hidden when seen from the driver's own eyes.
@@ -208,6 +212,31 @@ func pose_walk(speed: float, delta: float, airborne := false) -> void:
 		_fore[i].basis = Basis(Vector3.RIGHT, 0.25 + amount * 0.6)
 	torso.basis = Basis(Vector3.RIGHT, -amount * 0.12)
 	hips.position.y = HIP_HEIGHT - absf(sin(_phase)) * 0.03 * amount
+
+
+## Reaches one arm out for a point in the world (a door handle), leaning towards it. "amount" is
+## how far the reach has got: 0 leaves the walking pose alone, 1 puts the hand on the point. Call
+## it after pose_walk. The arm that reaches is the one nearer the point when the reach begins.
+func reach_for(world_point: Vector3, amount: float) -> void:
+	if amount <= 0.001:
+		_reach_amount = 0.0
+		return
+	if _reach_amount <= 0.001:
+		_reach_arm = 1 if to_local(world_point).x >= 0.0 else 0
+	_reach_amount = amount
+	var arm := _reach_arm
+	var side := -1.0 if arm == 0 else 1.0
+	torso.basis = Basis(Vector3.RIGHT, -REACH_LEAN * amount) * torso.basis
+	var walk_upper := Quaternion(_upper[arm].basis.orthonormalized())
+	var walk_fore := Quaternion(_fore[arm].basis.orthonormalized())
+	var target: Vector3 = torso.basis.inverse() * (to_local(world_point) - hips.position)
+	var shoulder := Vector3(side * SHOULDER_WIDTH, SHOULDER_HEIGHT, 0.0)
+	_solve(_upper[arm], _fore[arm], shoulder, target, UPPER_ARM, FOREARM,
+		Vector3(side * 0.6, -1.0, 0.2))
+	var reached_upper := Quaternion(_upper[arm].basis.orthonormalized())
+	var reached_fore := Quaternion(_fore[arm].basis.orthonormalized())
+	_upper[arm].basis = Basis(walk_upper.slerp(reached_upper, amount))
+	_fore[arm].basis = Basis(walk_fore.slerp(reached_fore, amount))
 
 
 ## Sits upright-ish with hands and feet on the given points. "root" is where this node sits

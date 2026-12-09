@@ -148,4 +148,5 @@ func _text(font: Font, at: Vector2, text: String, width: float, size_now: int, c
 
 static func _clock(seconds: float) -> String:
 	var whole := int(seconds)
-	return "%d:%02d" % [whole / 60, whole % 60]
+	var minutes := floori(seconds / 60.0)
+	return "%d:%02d" % [minutes, whole % 60]

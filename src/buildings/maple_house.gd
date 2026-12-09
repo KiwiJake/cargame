@@ -343,3 +343,99 @@ func _yard(streets: Array) -> void:
 		random)
 	var post := _p(12.5, -lawn * 0.75)
 	_letterbox(post)
+	_driveway_hedge(out_far, random)
+	_corner_bed(out_far, random)
+	_front_shrubs(random)
+
+
+# --------------------------------------------------------------- hedge, shrubs and mulch
+## The tall clipped hedge along the right-hand side of the driveway, from beside the front
+## door nearly out to the road. Two rows of dense, dark, lumpy mounds make it look clipped
+## by hand, not poured.
+func _driveway_hedge(out_far: float, random: RandomNumberGenerator) -> void:
+	var from := 3.6
+	var to := -maxf(out_far - 5.8, 1.0)
+	var length := (from - to) * _sz
+	var pieces := maxi(int(length / 0.85), 3)
+	for k in pieces + 1:
+		var d := lerpf(from, to, float(k) / float(pieces))
+		var tall := random.randf_range(1.85, 2.15)
+		var colour := Color(0.12, 0.25, 0.10).lightened(random.randf_range(0.0, 0.09))
+		for row: float in [19.45, 19.95]:
+			var wide := random.randf_range(0.62, 0.78)
+			_ball(_on_ground(row + random.randf_range(-0.08, 0.08), d, tall * 0.47),
+				Vector3(wide, tall * 0.5, wide), colour, 0.13, random)
+
+
+## A bed of bark mulch at the road corner with big rounded, close-clipped shrubs, a flax
+## and, standing over them, a tall tree with cream and green leaves.
+func _corner_bed(out_far: float, random: RandomNumberGenerator) -> void:
+	var near := -maxf(out_far - 5.8, 1.0)
+	var far := -maxf(out_far - 0.8, 1.8)
+	_cover(19.2, 23.6, near, far, 0.07, Color(0.31, 0.21, 0.14))
+	# Pale chips of bark scattered on the mulch.
+	for k in 26:
+		var u := random.randf_range(19.4, 23.4)
+		var d := random.randf_range(far, near)
+		_box(_on_ground(u, d, 0.09), Vector3(random.randf_range(0.07, 0.14), 0.02,
+			random.randf_range(0.04, 0.07)), Color(0.66, 0.55, 0.42).darkened(random.randf_range(0.0, 0.2)))
+	# Big rounded shrubs: a lime-green and an olive kind, as high as a knee to a waist.
+	var mounds := [[20.2, 0.15, 0.95, 0], [21.7, 0.55, 1.15, 1], [22.9, 0.25, 0.85, 0],
+		[21.0, 0.75, 0.8, 1], [23.0, 0.85, 0.7, 1]]
+	for mound: Array in mounds:
+		var d: float = lerpf(near, far, float(mound[1]))
+		var radius: float = mound[2]
+		var colour := Color(0.40, 0.48, 0.15) if int(mound[3]) == 0 else Color(0.30, 0.38, 0.13)
+		_ball(_on_ground(float(mound[0]), d, radius * 0.5), Vector3(radius, radius * 0.66, radius),
+			colour.lightened(random.randf_range(0.0, 0.08)), 0.16, random)
+		# A second, smaller lump on top gives the cloud-pruned look.
+		_ball(_on_ground(float(mound[0]) + 0.2, d - 0.15, radius * 0.85),
+			Vector3(radius * 0.6, radius * 0.4, radius * 0.6), colour.lightened(0.07), 0.2, random)
+	# A tall, bushy, dark shrub behind them, and a flax in the middle of the bed.
+	_ball(_on_ground(22.2, near - 0.3, 1.2), Vector3(1.05, 1.2, 1.05), Color(0.26, 0.29, 0.13),
+		0.2, random)
+	_flax(_on_ground(21.0, lerpf(near, far, 0.35)), 1.5, random)
+	_flax(_on_ground(22.5, lerpf(near, far, 0.7)), 1.1, random)
+	_variegated_tree(_on_ground(19.9, near - 1.6), 4.3, random)
+
+
+## A flax: sword-shaped leaves in a fan, arching out at the tips.
+func _flax(foot: Vector3, height: float, random: RandomNumberGenerator) -> void:
+	var blades := 13
+	for k in blades:
+		var angle := TAU * float(k) / float(blades) + random.randf() * 0.4
+		var along := Vector3(cos(angle), 0.0, sin(angle))
+		var side := Vector3(-along.z, 0.0, along.x) * 0.05
+		var tall := height * random.randf_range(0.6, 1.0)
+		var lean := random.randf_range(0.3, 0.75)
+		var colour := Color(0.31, 0.39, 0.12) if k % 3 != 0 else Color(0.42, 0.32, 0.15)
+		var middle := foot + along * (lean * 0.3) + Vector3(0.0, tall * 0.62, 0.0)
+		var tip := foot + along * (lean + 0.25) + Vector3(0.0, tall * 0.8, 0.0)
+		_quad(foot - side, foot + side, middle + side * 0.7, middle - side * 0.7, along,
+			Color(colour, PLAIN))
+		_quad(middle - side * 0.7, middle + side * 0.7, tip + side * 0.12, tip - side * 0.12, along,
+			Color(colour.darkened(0.08), PLAIN))
+
+
+## A tall, round-headed tree with pale cream-and-green leaves.
+func _variegated_tree(foot: Vector3, height: float, random: RandomNumberGenerator) -> void:
+	_box(foot + Vector3(0.0, height * 0.3, 0.0), Vector3(0.2, height * 0.6, 0.2),
+		Color(0.34, 0.28, 0.22))
+	var crown := Color(0.60, 0.68, 0.40)
+	_ball(foot + Vector3(0.0, height * 0.72, 0.0), Vector3(1.25, height * 0.2, 1.25), crown, 0.12, random)
+	for k in 6:
+		var angle := TAU * float(k) / 6.0 + random.randf()
+		var lift := height * random.randf_range(0.62, 0.9)
+		_ball(foot + Vector3(cos(angle) * 0.7, lift, sin(angle) * 0.7),
+			Vector3(0.75, 0.62, 0.75), crown.lightened(0.06 * float(k % 2)).darkened(
+			0.05 * float((k + 1) % 2)), 0.2, random)
+
+
+## Rounded olive shrubs along the front of the left wing, as in the photos.
+func _front_shrubs(random: RandomNumberGenerator) -> void:
+	var mounds := [[-0.9, 0.9, 0.8], [0.8, 0.3, 0.7], [2.9, 0.5, 0.75], [4.4, 0.35, 0.6]]
+	for mound: Array in mounds:
+		var radius: float = mound[2]
+		_ball(_on_ground(float(mound[0]), float(mound[1]), radius * 0.5),
+			Vector3(radius, radius * 0.62, radius),
+			Color(0.34, 0.40, 0.14).lightened(random.randf_range(0.0, 0.08)), 0.15, random)

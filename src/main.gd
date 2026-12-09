@@ -4,6 +4,9 @@ extends Node3D
 
 const ConfigLoader = preload("res://src/map/config_loader.gd")
 const Pad = preload("res://src/input/gamepad.gd")
+const CarEntry = preload("res://src/character/car_entry.gd")
+const CarDoors = preload("res://src/vehicle/car_doors.gd")
+const CarWindows = preload("res://src/vehicle/car_windows.gd")
 const Registry = preload("res://src/map/provider_registry.gd")
 const Budget = preload("res://src/map/request_budget.gd")
 const WorldFrame = preload("res://src/geo/world_frame.gd")
@@ -67,6 +70,19 @@ var _restored := false  # The saved game is used once, when the game starts.
 var _walker  # The person on foot; only in the world while out of the car.
 var _driver  # The person seated in the car, seen in the outside view.
 var _on_foot := false
+## Climbing into or out of the car (see car_entry.gd).
+var _entry = CarEntry.new()
+## The car's openable doors (see car_doors.gd). Null if they could not be built.
+var _doors = null
+## The side windows (see car_windows.gd). Null until a car is placed.
+var _windows = null
+## From outside the car the radio is heard through an open window, fading out over this many metres.
+const RADIO_HEARD_FROM := 22.0
+const RADIO_CLOSE := 2.5
+## Sitting in the passenger seat: the car is parked and cannot be driven from here.
+var _passenger := false
+var _entry_passenger := false
+var _exit_door := Vector3.ZERO
 var _wheel_centre := Vector3.ZERO  # Steering wheel centre, in the car's space.
 var _steer_node: Node3D  # The steering wheel in the car model.
 var _steer_axis := Vector3.BACK  # What it turns about, in its own space.
@@ -131,6 +147,7 @@ func _ready() -> void:
 	_pause = PauseMenu.new()
 	add_child(_pause)
 	_pause.reset_pressed.connect(_reset_car)
+	_pause.car_chosen.connect(_choose_car)
 	_pause.map_data_pressed.connect(_open_setup)
 	_pause.download_area_pressed.connect(_download_area)
 	_pause.travel_requested.connect(_travel_to)
@@ -211,7 +228,9 @@ func _process(delta: float) -> void:
 	_download_automatically(delta)
 	LagNotes.add("download checks", started, 2.0)
 	if _radio != null:
-		_radio.set_audible(not _on_foot)
+		_radio.set_loudness(_radio_loudness())
+	if _entry.active and not _entry.update(delta):
+		_entry_done()
 	if _car == null:
 		return
 	var here := _here()
@@ -231,7 +250,7 @@ func _process(delta: float) -> void:
 			AutoDownloader.lacks_map(_store, _streamer.cell_at(here))
 			or AutoDownloader.lacks_map(_store, _streamer.cell_at(here + forward * 500.0)))
 		_notice = _streamer.notice(here, forward, _auto != null and _auto.is_active())
-	if _on_foot and _walker != null and _near_car():
+	if _on_foot and _walker != null and not _entry.active and _near_car():
 		_notify("Press F to get in the car", 0.3)
 	_turn_driver_hands()
 	_update_gps(delta)
@@ -362,6 +381,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_car_lights.toggle_left()
 	elif event.physical_keycode == KEY_E and _car_lights != null and not _on_foot:
 		_car_lights.toggle_right()
+	elif event.physical_keycode == KEY_C:
+		_toggle_windows()
 	elif event.physical_keycode == KEY_Z and _car_lights != null and not _on_foot:
 		_car_lights.toggle_hazard()
 	elif event.physical_keycode == KEY_K and not _on_foot:
@@ -379,11 +400,11 @@ func _pad_button(button: int) -> void:
 		JOY_BUTTON_RIGHT_STICK, JOY_BUTTON_TOUCHPAD:
 			_change_view()
 		JOY_BUTTON_DPAD_LEFT:
-			if _car_lights != null and not _on_foot:
-				_car_lights.toggle_left()
+			if _radio != null:
+				_radio_key(KEY_U)
 		JOY_BUTTON_DPAD_RIGHT:
-			if _car_lights != null and not _on_foot:
-				_car_lights.toggle_right()
+			if _radio != null:
+				_radio_key(KEY_I)
 		JOY_BUTTON_DPAD_UP:
 			if not _on_foot:
 				_headlight_mode = (_headlight_mode + 1) % 3
@@ -392,12 +413,14 @@ func _pad_button(button: int) -> void:
 		JOY_BUTTON_DPAD_DOWN:
 			if _radio != null:
 				_radio_key(KEY_O)
+		JOY_BUTTON_BACK:
+			_toggle_windows()
 		JOY_BUTTON_LEFT_SHOULDER:
-			if _radio != null:
-				_radio_key(KEY_U)
+			if _car_lights != null and not _on_foot:
+				_car_lights.toggle_left()
 		JOY_BUTTON_RIGHT_SHOULDER:
-			if _radio != null:
-				_radio_key(KEY_I)
+			if _car_lights != null and not _on_foot:
+				_car_lights.toggle_right()
 
 
 func _on_pad_changed(_device: int, connected: bool) -> void:
@@ -503,7 +526,16 @@ func _facing() -> Vector3:
 	return -_car.global_basis.z
 
 
+## Switches to the car picked in the pause menu, at the current spot. The choice is remembered.
+func _choose_car(folder: String) -> void:
+	if ResourceLoader.exists(CAR_CHOICE):
+		(load(CAR_CHOICE) as Script).call("select", folder)
+	_reset_car()
+
+
 func _reset_car() -> void:
+	if _passenger or _entry.active:
+		return
 	if _car != null:
 		_start_driving(_here())
 
@@ -584,6 +616,8 @@ func _start_driving(near_to: Vector2, heading := Vector2.ZERO) -> void:
 	_streamer.clear_for_car(spot["position"])
 	_add_headlights()
 	_add_driver()
+	_add_doors()
+	_add_windows()
 	_add_gps()
 	_add_radio_screen()
 	_car_camera.follow(_car)
@@ -609,8 +643,13 @@ func _remove_car() -> void:
 	if _car == null:
 		return
 	_car_camera.follow(null)
+	_entry.cancel()
+	_passenger = false
+	_car_camera.passenger = false
 	_leave_foot_mode()
 	_car_lights = null
+	_doors = null
+	_windows = null
 	_gps = null
 	_radio_screen = null
 	remove_child(_car)
@@ -715,6 +754,57 @@ func _update_gps(delta: float) -> void:
 
 ## The person seated at the wheel. Seen only in the outside view (V): from the cockpit
 ## the camera sits in the head. A fault in the character scripts only removes the person.
+## The side windows. A fault only leaves the car without working windows.
+func _add_windows() -> void:
+	_windows = null
+	var windows = CarWindows.new()
+	_car.add_child(windows)
+	windows.build(_car)
+	_windows = windows
+
+
+## C: windows down or up.
+func _toggle_windows() -> void:
+	if _windows == null or _on_foot or _entry.active:
+		return
+	var text := "Windows down" if _windows.toggle() else "Windows up"
+	if _windows.pane_count == 0:
+		text += " (no side glass found in this car model, so nothing moves)"
+	_notify(text, 3.0)
+
+
+## How loudly the radio is heard. In the car, fully. From outside, only through an open window (or
+## an open door while climbing in or out), and quieter with every step away from the car.
+func _radio_loudness() -> float:
+	if not _on_foot:
+		return 1.0
+	if _car == null or _walker == null:
+		return 0.0
+	var open := 0.0
+	if _entry.active:
+		open = 1.0
+	elif _windows != null:
+		open = float(_windows.amount)
+	if open < 0.05:
+		return 0.0
+	var far: float = _walker.global_position.distance_to(_car.global_position)
+	var share := clampf((RADIO_HEARD_FROM - far) / (RADIO_HEARD_FROM - RADIO_CLOSE), 0.0, 1.0)
+	return share * share * clampf(open, 0.0, 1.0)
+
+
+## The doors that swing open when the person gets in or out. A fault only leaves the car without
+## them: the climb still works.
+func _add_doors() -> void:
+	_doors = null
+	var doors = CarDoors.new()
+	_car.add_child(doors)
+	doors.build(_car, _car.spec.eye_position.z)
+	if doors.built:
+		_doors = doors
+	else:
+		doors.queue_free()
+
+
 func _add_driver() -> void:
 	_driver = null
 	var script = load(HUMANOID_SCRIPT)
@@ -802,7 +892,7 @@ func _update_sound(delta: float) -> void:
 	if engine != null:
 		rpm = float(engine.rpm)
 	_sound.update(delta, {
-		"driving": not _on_foot,
+		"driving": not _on_foot and not _passenger,
 		"cockpit": not _car_camera.chase and not _on_foot,
 		"speed": _car.speed_kmh() if not _on_foot else 0.0,
 		"rpm": rpm,
@@ -839,15 +929,48 @@ func _walk_speed() -> float:
 
 ## F: get out of the car, or back in when standing next to it.
 func _toggle_car() -> void:
-	if _car == null or _provider == null:
+	if _car == null or _provider == null or _entry.active:
 		return
 	if _on_foot:
 		if _near_car():
-			_get_in()
+			_begin_get_in()
 		else:
 			_notify("Walk up to the car and press F to get in.", 3.0)
 	else:
 		_get_out()
+
+
+## Which side of the car the driver sits on: +1 for the right (New Zealand), -1 for the left.
+func _driver_side() -> float:
+	return 1.0 if _car.spec.eye_position.x >= 0.0 else -1.0
+
+
+## Climbs in through the door nearest the person. The other seat is the passenger's, and the
+## car stays parked from there.
+func _begin_get_in() -> void:
+	var local: Vector3 = _car.to_local(_walker.global_position)
+	var side := 1.0 if local.x >= 0.0 else -1.0
+	_entry_passenger = side != _driver_side()
+	var eye: Vector3 = _car.spec.eye_position
+	var door := _ground_below(_car.to_global(Vector3(side * 1.5, 0.0, eye.z)))
+	var seat_x: float = -eye.x if _entry_passenger else eye.x
+	if _sound != null:
+		_sound.door()
+	_walker.begin_scripted()
+	_entry.start(true, _car, _walker, side, seat_x, door, eye, _doors)
+
+
+## The climb has finished: sit down (get in), or stand and walk (get out).
+func _entry_done() -> void:
+	_walker.end_scripted()
+	if _entry.kind == "in":
+		_get_in(_entry_passenger)
+	else:
+		var forward: Vector3 = -_car.global_basis.z
+		_walker.place(_exit_door, atan2(-forward.x, -forward.z))
+		if _sound != null:
+			_sound.door()
+		_notify("On foot: WASD walk, Shift run, Space jump, mouse look, V camera, F at a door to get in.", 8.0)
 
 
 func _near_car() -> bool:
@@ -864,32 +987,47 @@ func _get_out() -> void:
 		return
 	if _walker == null:
 		_walker = script.new()
-	var side := -1.0 if _car.spec.eye_position.x < 0.0 else 1.0
-	var door: Vector3 = _car.to_global(Vector3(side * 1.5, 0.0, _car.spec.eye_position.z))
+	# Out through the door beside the seat: the driver's, or the passenger's.
+	var eye: Vector3 = _car.spec.eye_position
+	var side := -_driver_side() if _passenger else _driver_side()
+	var seat_x: float = -eye.x if _passenger else eye.x
+	_exit_door = _ground_below(_car.to_global(Vector3(side * 1.5, 0.0, eye.z)))
+	var seat_feet: Vector3 = _car.to_global(Vector3(seat_x, eye.y - CarEntry.HEAD_SEATED, eye.z))
 	var forward: Vector3 = -_car.global_basis.z
 	add_child(_walker)
-	_walker.place(_ground_below(door), atan2(-forward.x, -forward.z))
+	_walker.place(seat_feet, atan2(-forward.x, -forward.z))
 	_freeze_car(true)
 	if _sound != null:
 		_sound.door()
 	_walker.camera.make_current()
 	_car_camera.set_active(false)
+	_car_camera.passenger = false
+	_passenger = false
 	_on_foot = true
 	if _driver != null:
 		_driver.visible = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	_notify("On foot: WASD walk, Shift run, Space jump, mouse look, V camera, F at the car to get in.", 8.0)
+	_walker.begin_scripted()
+	_entry.start(false, _car, _walker, side, seat_x, _exit_door, eye, _doors)
+	_entry.update(0.0)  # Stand the person in the seat before the first drawn frame.
 
 
-func _get_in() -> void:
+func _get_in(passenger := false) -> void:
 	_leave_foot_mode()
+	if passenger:
+		_freeze_car(true)  # Leaving foot mode gave the car back to the keyboard.
+	_passenger = passenger
+	_car_camera.passenger = passenger
 	if _sound != null:
 		_sound.door()
 	_car_camera.follow(_car)
 	_car_camera.set_active(true)
 	if _driver != null:
 		_driver.set_cockpit_view(not _car_camera.chase)
-		_driver.visible = true
+		_driver.visible = not passenger
+	if passenger:
+		var side := "right" if _driver_side() > 0.0 else "left"
+		_notify("Passenger seat. You cannot drive from here: press F to get out and go round to the %s door." % side, 7.0)
 
 
 ## Takes the walker out of the world and gives the car back to the keyboard.

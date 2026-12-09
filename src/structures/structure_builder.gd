@@ -152,15 +152,15 @@ static func add_ramps(ordinary: Array, special: Array, local) -> Array:
 			# Follow the joining road away from the bridge, one way at a time.
 			while wanted > 1.0 and users.get(node, []).size() == 1:
 				var number: int = users[node][0]
-				var road: Dictionary = roads[number]
-				var ids: PackedInt64Array = road["node_ids"]
-				var coords: PackedFloat64Array = road["coords"]
+				var joining: Dictionary = roads[number]
+				var ids: PackedInt64Array = joining["node_ids"]
+				var coords: PackedFloat64Array = joining["coords"]
 				if ids.size() < 2 or (ids[0] != node and ids[ids.size() - 1] != node):
 					break
 				var order := range(ids.size())
 				if ids[0] != node:
 					order.reverse()
-				var points := _points_of(road, local)
+				var points := _points_of(joining, local)
 				var taken_ids := PackedInt64Array([node])
 				var taken := PackedFloat64Array([coords[order[0] * 2], coords[order[0] * 2 + 1]])
 				var rest_ids := PackedInt64Array()
@@ -171,7 +171,7 @@ static func add_ramps(ordinary: Array, special: Array, local) -> Array:
 					var to: int = order[k]
 					var length := points[from].distance_to(points[to])
 					if length > wanted + 1.0:
-						# Part of the way along: a new point where the ramp ends.
+						# Part of the road along: a new point where the ramp ends.
 						made += 1
 						var fresh: int = -made - absi(hash([node, number])) * 1000
 						var t := wanted / length
@@ -194,8 +194,8 @@ static func add_ramps(ordinary: Array, special: Array, local) -> Array:
 						cut = k + 1
 						wanted = 0.0
 						break
-				var ramp: Dictionary = road.duplicate()
-				var tags: Dictionary = (road["tags"] as Dictionary).duplicate()
+				var ramp: Dictionary = joining.duplicate()
+				var tags: Dictionary = (joining["tags"] as Dictionary).duplicate()
 				tags["bridge"] = "yes"
 				ramp["tags"] = tags
 				ramp["node_ids"] = taken_ids
@@ -210,7 +210,7 @@ static func add_ramps(ordinary: Array, special: Array, local) -> Array:
 				for id in taken_ids:
 					if users.has(id) and not rest_ids.has(id):
 						users[id].erase(number)
-				var remains: Dictionary = road.duplicate()
+				var remains: Dictionary = joining.duplicate()
 				# Keep the original direction, so that one-way streets stay right.
 				if ids[0] != node and rest_ids.size() > 1:
 					rest_ids.reverse()
@@ -222,9 +222,9 @@ static func add_ramps(ordinary: Array, special: Array, local) -> Array:
 				remains["coords"] = rest
 				roads[number] = remains
 				node = far
-	var kept: Array = roads.filter(func(road: Dictionary) -> bool:
-		return (road["node_ids"] as PackedInt64Array).size() != 0 \
-			or (road["coords"] as PackedFloat64Array).size() != 0)
+	var kept: Array = roads.filter(func(joining: Dictionary) -> bool:
+		return (joining["node_ids"] as PackedInt64Array).size() != 0 \
+			or (joining["coords"] as PackedFloat64Array).size() != 0)
 	return [kept, raised]
 
 

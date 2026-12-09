@@ -78,6 +78,7 @@ func build(builder, points: PackedVector2Array, box: Dictionary, base: float, hi
 
 	var garage_done := false
 	var door_done := false
+	@warning_ignore("integer_division")
 	var mirrored := (pick / 3) % 2 == 0
 	var garden_wall: Array = []
 	for number in fronts.size():
@@ -281,6 +282,7 @@ func _driveway(s: float, streets: Array, pick: int) -> void:
 	var gate := start + _out * maxf(reach - 2.4, 0.5)
 	_builder.driveways.append([gate, -_out])
 	if reach > 4.5:
+		@warning_ignore("integer_division")
 		var beside := start + _along * (2.45 if (pick / 5) % 2 == 0 else -2.45) \
 			+ _out * (reach - 2.6)
 		_letterbox(beside)

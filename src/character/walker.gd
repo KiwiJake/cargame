@@ -27,6 +27,8 @@ var _face := 0.0  # Where the body faces.
 var _speed_now := 0.0
 var _distance := CAMERA_DISTANCE
 var _camera_floor := -INF  # The camera may not go below this height.
+## Eye height above the feet. Changes while climbing into or out of the car.
+var eye_height := EYE_HEIGHT
 
 
 func _ready() -> void:
@@ -64,6 +66,58 @@ func place(at: Vector3, heading: float) -> void:
 	if is_inside_tree():
 		force_update_transform()
 		reset_physics_interpolation()
+
+
+func current_yaw() -> float:
+	return _yaw
+
+
+func current_pitch() -> float:
+	return _pitch
+
+
+## Climbing into or out of the car (see car_entry.gd): the walking and looking controls stop and
+## the person is moved by hand.
+func begin_scripted() -> void:
+	set_physics_process(false)
+	set_process_unhandled_input(false)
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	velocity = Vector3.ZERO
+
+
+func end_scripted() -> void:
+	eye_height = EYE_HEIGHT
+	_model.scale = Vector3.ONE
+	_model.rotation.x = 0.0
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_INHERIT
+	set_physics_process(true)
+	set_process_unhandled_input(true)
+	velocity = Vector3.ZERO
+	if is_inside_tree():
+		force_update_transform()
+		reset_physics_interpolation()
+
+
+## One step of the climb: stands the person at "feet", looking along "yaw" and "pitch", the body
+## facing "body", with the eyes "head" metres up (they come down as the person sits).
+func animate(delta: float, feet: Vector3, yaw: float, body: float, pitch: float, head: float,
+		speed: float) -> void:
+	global_position = feet
+	_yaw = yaw
+	_pitch = pitch
+	_face = body
+	eye_height = head
+	_model.rotation.y = body
+	# Ducking and sitting squash the figure, so a third-person view shows the movement too.
+	_model.scale = Vector3(1.0, clampf(head / EYE_HEIGHT, 0.6, 1.0), 1.0)
+	_model.visible = not first_person
+	_model.pose_walk(speed, delta, false)
+
+
+## Reaches a hand out for "point" in the world, "amount" from 0 (arms as walking) to 1 (touching
+## it). Call it after animate().
+func reach_hand(point: Vector3, amount: float) -> void:
+	_model.reach_for(point, amount)
 
 
 func toggle_view() -> void:
@@ -154,9 +208,9 @@ func _process(_delta: float) -> void:
 	var rotation_basis := Basis.from_euler(Vector3(_pitch, _yaw, 0.0))
 	if first_person:
 		camera.global_transform = Transform3D(rotation_basis,
-			base + Vector3(0.0, EYE_HEIGHT, 0.0))
+			base + Vector3(0.0, eye_height, 0.0))
 	else:
-		var pivot := base + Vector3(0.0, 1.55, 0.0)
+		var pivot := base + Vector3(0.0, eye_height - 0.07, 0.0)
 		var spot := pivot + rotation_basis * Vector3(0.0, 0.0, _distance)
 		spot.y = maxf(spot.y, _camera_floor)
 		camera.global_transform = Transform3D(rotation_basis, spot)
