@@ -228,6 +228,13 @@ void fragment() {
 		color = mix(color, vec3(0.36, 0.45, 0.55),
 			0.5 * smoothstep(0.35, 0.8, value_noise(local_position.xy * 0.9 + local_position.z)));
 		glass = 1.0;
+	} else if (COLOR.a > 0.3 && COLOR.a < 0.36) {
+		// Inside a house (see house_interior.gd): lit from within, so rooms are never dark.
+		emit += pow(max(color, vec3(0.0)), vec3(2.2)) * 0.6;
+	} else if (COLOR.a >= 0.36 && COLOR.a < 0.4) {
+		// Daylight in a window seen from inside; dark at night.
+		emit += pow(max(color, vec3(0.0)), vec3(2.2)) * mix(1.0, 0.04, night);
+		color = mix(color, vec3(0.04, 0.05, 0.08), night);
 	} else if (COLOR.a > 0.1 && COLOR.a < 0.2) {
 		float grain = value_noise(local_position.xz * 7.0 + local_position.y * 5.0);
 		color *= 0.88 + 0.24 * grain;

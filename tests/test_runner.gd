@@ -20,7 +20,8 @@ const SCRIPTS := [
 	"res://src/roads/road_rules.gd", "res://src/roads/road_graph.gd",
 	"res://src/roads/road_mesh_builder.gd", "res://src/roads/road_world.gd",
 	"res://src/vehicle/vehicle_spec.gd", "res://src/vehicle/gearbox.gd",
-	"res://src/vehicle/tyre_model.gd", "res://src/vehicle/car.gd",
+	"res://src/vehicle/tyre_model.gd", "res://src/vehicle/car.gd", "res://src/vehicle/drivetrain.gd",
+	"res://src/input/force_feedback.gd",
 	"res://src/vehicle/car_visuals.gd", "res://src/vehicle/car_camera.gd",
 	"res://src/view/speedometer.gd", "res://src/view/drive_hud.gd",
 	"res://src/view/pause_menu.gd",
@@ -40,7 +41,7 @@ const SCRIPTS := [
 	"res://src/fences/fence_planner.gd", "res://src/street/street_planner.gd",
 	"res://src/street/street_library.gd",
 	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
-	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd",
+	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd", "res://src/buildings/house_interior.gd",
 	"res://src/radio/radio_player.gd", "res://src/character/car_entry.gd", "res://src/vehicle/car_doors.gd", "res://src/vehicle/car_windows.gd", "res://src/radio/live_radio.gd", "res://src/radio/radio_display.gd", "res://src/radio/radio_screen.gd",
 	"res://src/main.gd",
 ]
@@ -108,7 +109,7 @@ func _ready() -> void:
 				_test_modern_house_and_roads,
 				_test_photo_house, _test_climate,
 				_test_saved_places,
-				_test_street_edges, _test_heritage_pub, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest, _test_car_entry, _test_car_windows]:
+				_test_street_edges, _test_heritage_pub, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest, _test_car_entry, _test_car_windows, _test_drift_physics]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -333,6 +334,14 @@ func _test_street_life() -> bool:
 			lanes_clear = lanes_clear and absf(placed.origin.z - 500.0) > 4.0
 	_check(lanes_clear, "the driving lanes stay clear")
 	_check(load("res://src/nature/overgrowth_meshes.gd").make().size() == 4, "grass and shrub shapes are made")
+	var names: Array = []
+	for uniform in (load("res://src/nature/overgrowth.gdshader") as Shader).get_shader_uniform_list():
+		names.append(uniform["name"])
+	_check(names.has("wind") and names.has("wind_direction"), "the grass shader follows the wind")
+	var windy: Dictionary = {}
+	for uniform in (load("res://src/vegetation/tree.gdshader") as Shader).get_shader_uniform_list():
+		windy[uniform["name"]] = true
+	_check(windy.has("wind") and windy.has("wind_direction"), "the trees follow the wind")
 	return true
 
 
@@ -439,6 +448,14 @@ func _test_photo_house() -> bool:
 	if builder.driveways.size() == 1:
 		var gate: Vector2 = builder.driveways[0][0]
 		_check(gate.y > 500.0 and gate.y < 515.0, "photo house driveway faces the viewer")
+	_check(builder.entrances.size() == 1, "the photo house has a front doorway that can be walked through")
+	if builder.entrances.size() == 1:
+		var door: Dictionary = builder.entrances[0]
+		var rooms = load("res://src/buildings/house_interior.gd").new().create(door, level,
+			StandardMaterial3D.new())
+		_check(rooms != null and rooms.get_meta("leaf", null) != null, "the photo house has rooms and a door")
+		if rooms != null:
+			rooms.free()
 	return true
 
 
@@ -519,6 +536,79 @@ func _test_car_entry() -> bool:
 
 
 ## The side windows are cut out of the glass and slide down into the doors.
+## The tyre model, the engine and gearbox, and the controller vibration, without a car.
+func _test_drift_physics() -> bool:
+	var tyre = load("res://src/vehicle/tyre_model.gd")
+	var load_force := 4000.0
+	var peak: Vector2 = tyre.combined(load_force, 0.0, -0.14, 1.0, 0.12, 0.14, 0.86)
+	_check(absf(peak.y - load_force) < 5.0 and absf(peak.x) < 1.0, "a tyre at its peak slip angle gives all its grip sideways: %s" % peak)
+	var sliding: Vector2 = tyre.combined(load_force, 0.0, -0.5, 1.0, 0.12, 0.14, 0.86)
+	_check(sliding.y > load_force * 0.8 and sliding.y < load_force * 0.9, "a sliding tyre keeps a little less grip than at its peak: %.0f" % sliding.y)
+	var spinning: Vector2 = tyre.combined(load_force, 0.6, -0.3, 1.0, 0.12, 0.14, 0.86)
+	_check(absf(spinning.y) < absf(sliding.y) and spinning.x > 0.0, "wheel spin takes sideways grip away")
+	_check(tyre.combined(load_force, 0.0, 0.0, 1.0, 0.12, 0.14, 0.86) == Vector2.ZERO, "no slip means no force")
+
+	var drive = load("res://src/vehicle/drivetrain.gd").new()
+	drive.setup(130000.0, {"gears": [3.3, 1.95, 1.36, 1.0, 0.76], "final": 4.1, "idle": 900.0,
+		"limit": 7400.0, "shift": 6400.0, "reverse": 3.4})
+	var best := 0.0
+	for rpm in range(1000, 7401, 200):
+		best = maxf(best, drive.curve(float(rpm)) * float(rpm) * TAU / 60.0)
+	_check(absf(best - 130000.0) < 4000.0, "the engine makes its rated power: %.0f W" % best)
+	# Pulling away in first: the clutch slips and the wheels get a big push.
+	var out: Dictionary = {}
+	for i in 30:
+		out = drive.step(1.0, 2.0, false, 0.0, false, 1.0 / 120.0)
+	_check(float(out["torque"]) > 2000.0, "first gear pulls hard at the wheels: %.0f Nm" % float(out["torque"]))
+	# Cruising: wheels and engine locked together, shifted into a taller gear.
+	var cruise = load("res://src/vehicle/drivetrain.gd").new()
+	cruise.setup(130000.0, {"gears": [3.3, 1.95, 1.36, 1.0, 0.76], "final": 4.1, "idle": 900.0,
+		"limit": 7400.0, "shift": 6400.0, "reverse": 3.4})
+	for i in 240:
+		cruise.step(0.3, 100.0, false, 0.0, false, 1.0 / 120.0)
+	_check(cruise.gear >= 3 and cruise.locked and cruise.rpm > 1500.0 and cruise.rpm < 6400.0, "the gearbox shifts up at speed (gear %d at %.0f rpm)" % [cruise.gear, cruise.rpm])
+	# A clutch kick: the clutch in with the engine revving, then let go.
+	var kick = load("res://src/vehicle/drivetrain.gd").new()
+	kick.setup(130000.0, {"gears": [3.3, 1.95, 1.36, 1.0, 0.76], "final": 4.1, "idle": 900.0,
+		"limit": 7400.0, "shift": 6400.0, "reverse": 3.4})
+	for i in 150:
+		kick.step(1.0, 30.0, false, 1.0, false, 1.0 / 120.0)
+	var revved: float = kick.rpm
+	var burst: Dictionary = kick.step(1.0, 30.0, false, 0.0, false, 1.0 / 120.0)
+	_check(revved > 5500.0 and float(burst["torque"]) > 1500.0, "a clutch kick sends a burst of torque to the wheels: %.0f rpm, %.0f Nm" % [revved, float(burst["torque"])])
+	var held = load("res://src/vehicle/drivetrain.gd").new()
+	held.setup(130000.0, {"gears": [3.3, 1.95, 1.36, 1.0, 0.76], "final": 4.1, "idle": 900.0,
+		"limit": 7400.0, "shift": 6400.0, "reverse": 3.4})
+	_check(float(held.step(1.0, 30.0, false, 1.0, false, 1.0 / 120.0)["torque"]) == 0.0, "with the clutch pressed no torque reaches the wheels")
+
+	var feel = load("res://src/input/force_feedback.gd")
+	var calm: Vector2 = feel.motors({"front_slip": 0.2, "rear_slip": 0.2}, 20.0, false, 0.0, 0.0)
+	var drifting: Vector2 = feel.motors({"front_slip": 0.5, "rear_slip": 3.0, "drift_angle": 0.5}, 20.0, false, 0.0, 0.0)
+	_check(drifting.x > calm.x + 0.3 and drifting.y > calm.y, "a slide buzzes the controller more than gripping tyres")
+	var parked: Vector2 = feel.motors({"front_slip": 0.0, "rear_slip": 0.0}, 0.0, false, 0.0, 0.0)
+	_check(parked.x < 0.01 and parked.y < 0.01, "a parked car does not vibrate the controller")
+	var smooth: Vector2 = feel.motors({}, 20.0, false, 0.0, 0.0)
+	var kerb_hit: Vector2 = feel.motors({"kerb": 1.0}, 20.0, false, 0.0, 0.0)
+	_check(kerb_hit.y > smooth.y + 0.4, "hitting a kerb gives a hard hit in the heavy motor")
+	var rough: Vector2 = feel.motors({"road": 0.8}, 20.0, false, 0.1, 0.0)
+	_check(rough.x > smooth.x + 0.1, "a rough road adds texture to the light motor")
+	var stopping: Vector2 = feel.motors({"abs": 1.0}, 20.0, false, 0.02, 0.0)
+	_check(stopping.y > 0.3, "braking at the limit pulses the controller")
+	var config: Dictionary = feel.DEFAULTS.duplicate()
+	config["kerb"] = 0.0
+	_check(feel.motors({"kerb": 1.0}, 20.0, false, 0.0, 0.0, config).y < kerb_hit.y, "the kerb slider turns the kerb effect down")
+	config = feel.DEFAULTS.duplicate()
+	config["gain"] = 0.0
+	var off: Vector2 = feel.motors({"front_slip": 3.0, "kerb": 1.0}, 20.0, false, 0.0, 1.0, config)
+	_check(off.x == 0.0 and off.y == 0.0, "gain at zero turns all vibration off")
+	config = feel.DEFAULTS.duplicate()
+	config["min_force"] = 0.3
+	_check(feel.motors({"front_slip": 1.6}, 20.0, false, 0.0, 0.0, config).x >= 0.3, "minimum force lifts weak effects so the motor turns")
+	var crawl: Vector2 = feel.motors({"kerb": 1.0}, 0.5, false, 0.0, 0.0)
+	_check(crawl.y < kerb_hit.y, "effects are reduced at walking pace")
+	return true
+
+
 func _test_car_windows() -> bool:
 	var car := Node3D.new()
 	add_child(car)
@@ -1444,6 +1534,45 @@ func _test_buildings() -> bool:
 	for vertex in raised.vertices:
 		foot = minf(foot, vertex.y)
 	_check(foot < 0.0, "a part with nothing under it reaches the ground")
+	# A house facing a street gets a doorway to walk through, and rooms behind it.
+	var fronted = builder_script.new()
+	fronted.set_roads([{"kind": "residential", "tags": {},
+		"points": PackedVector2Array([Vector2(-30, -20), Vector2(40, -20)])}])
+	fronted.add(house, {"building": "house"}, 7, flat)
+	_check(fronted.entrances.size() == 1 and fronted.solid.size() == 36,
+		"a house facing a street has a doorway cut in its front wall")
+	if fronted.entrances.size() == 1:
+		var door: Dictionary = fronted.entrances[0]
+		var x0: float = (door["a"] as Vector2).x + (door["along"] as Vector2).x * float(door["from"])
+		var x1: float = (door["a"] as Vector2).x + (door["along"] as Vector2).x * float(door["to"])
+		var blocked := false
+		var lintel := false
+		for vertex in fronted.solid:
+			if absf(vertex.z) < 0.01 and vertex.y < 2.0 and vertex.x > minf(x0, x1) + 0.01 \
+					and vertex.x < maxf(x0, x1) - 0.01:
+				blocked = true
+			if absf(vertex.z) < 0.01 and absf(vertex.y - 2.1) < 0.01:
+				lintel = true
+		_check(lintel and not blocked and absf(x1 - x0) >= 0.99, "the doorway is open at walking height under a lintel")
+		var rooms = load("res://src/buildings/house_interior.gd").new().create(door, flat,
+			StandardMaterial3D.new())
+		_check(rooms != null, "a house gets rooms behind its doorway")
+		if rooms != null:
+			var mesh_node: MeshInstance3D = rooms.get_child(0)
+			var count: int = mesh_node.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size()
+			var faces: PackedVector3Array = rooms.get_child(1).get_child(0).shape.get_faces()
+			_check(count > 400 and faces.size() > 150, "the rooms have a floor, walls, windows and furniture: %d vertices" % count)
+			var middle: Vector2 = (door["a"] as Vector2) + (door["along"] as Vector2) * (float(door["from"]) + float(door["to"])) * 0.5
+			var landing: Vector2 = middle - (door["out"] as Vector2) * 0.9
+			var in_the_way := false
+			for vertex in faces:
+				if vertex.y > 0.1 and vertex.y < 1.8 and Vector2(vertex.x, vertex.z).distance_to(landing) < 0.6:
+					in_the_way = true
+			_check(not in_the_way, "nothing stands just inside the front door")
+			var leaf: Node3D = rooms.get_meta("leaf", null)
+			_check(leaf != null and leaf.get_child_count() == 2 and leaf.get_child(1) is StaticBody3D,
+				"the front door is a solid leaf that can be swung")
+			rooms.free()
 	var parser = load("res://src/map/osm_json_parser.gd")
 	var text := """{"elements":[{"type":"way","id":9,"tags":{"building":"yes"},"geometry":[
 {"lat":-43.53,"lon":172.63},{"lat":-43.53,"lon":172.6301},{"lat":-43.5301,"lon":172.6301}]}]}"""

@@ -68,6 +68,7 @@ var _work_frame := -1
 var _work_time := 0  # Microseconds of map building in this drawn frame.
 var _materials: Dictionary = {}
 var _sky: Dictionary = {}  # Time of day and weather, from Atmosphere.sky_changed.
+var _interiors_checked := 0  # Time (ms) of the last house rooms check.
 var _labels_checked := 0  # Time (ms) of the last street name lettering check.
 var _ground: Node3D
 var _job  # The ChunkBuilder running in the background, or null.
@@ -238,6 +239,17 @@ func update(pos: Vector2) -> void:
 	_move_ground(pos)
 	_update_far(pos)
 	_update_sign_labels(pos)
+	_update_interiors(pos)
+
+
+## Rooms behind house doorways, made for houses near the player. Checked four times a second.
+func _update_interiors(pos: Vector2) -> void:
+	var now := Time.get_ticks_msec()
+	if now - _interiors_checked < 250:
+		return
+	_interiors_checked = now
+	for chunk in chunks.values():
+		chunk.update_interiors(pos - Vector2(chunk.position.x, chunk.position.z))
 
 
 ## Street name lettering exists only near the car. Checked four times a second.
@@ -710,6 +722,7 @@ func apply_sky(state: Dictionary) -> void:
 
 func _push_sky() -> void:
 	_push_season()
+	_push_wind()
 	var night: float = _sky.get("night", 0.0)
 	var wet: float = _sky.get("wet", 0.0)
 	for part in ["terrain", "far"]:
@@ -725,6 +738,21 @@ func _push_sky() -> void:
 	for part in ["asphalt", "paint", "path", "fences", "overgrowth_paint"]:
 		if _materials.has(part) and _materials[part] is ShaderMaterial:
 			_materials[part].set_shader_parameter("wet", wet)
+
+
+## The wind sways the long grass and the trees.
+func _push_wind() -> void:
+	var swaying: Array = []
+	if _materials.has("overgrowth_paint"):
+		swaying.append(_materials["overgrowth_paint"])
+	for part in ["trees", "trees_near"]:
+		for mesh in _materials.get(part, []):
+			if mesh is Mesh and mesh.get_surface_count() > 0:
+				swaying.append(mesh.surface_get_material(0))
+	for material in swaying:
+		if material is ShaderMaterial:
+			material.set_shader_parameter("wind", float(_sky.get("wind", 0.25)))
+			material.set_shader_parameter("wind_direction", _sky.get("wind_direction", Vector2(0.94, 0.33)))
 
 
 ## Season colours for the ground, the long grass and the trees.

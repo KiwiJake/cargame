@@ -27,16 +27,38 @@ var front_drive_share := 0.5
 var reverse_force := 3500.0
 var reverse_speed := 8.5
 var brake_force := 14000.0
-var front_brake_share := 0.62
+var front_brake_share := 0.70
 var drag := 0.42
 var peak_slip := 0.14  # Slip angle (radians) giving the most sideways grip.
+## Slip ratio (how far the tyre surface runs faster or slower than the road) giving the most grip.
+var peak_slip_ratio := 0.12
+## Tyre grip as a multiple of the road surface's grip, front and rear. A slightly looser rear
+## end lets the car step out when the power goes down.
+var grip_front := 1.15
+var grip_rear := 1.05
+## How much grip is left once a tyre is sliding fast, as a share of its peak.
+var slide_front := 0.92
+var slide_rear := 0.86
+## Moment of inertia of one wheel with its tyre and brake, in kg m^2.
+var wheel_inertia := 1.1
+## How tightly the two driven wheels on an axle are locked together under power (0 = open
+## differential, 1 = welded), and the small lock that is always there, in newton metres.
+var diff_power := 0.7
+var diff_preload := 60.0
+## Brake torque of the handbrake on each rear wheel, in newton metres.
+var handbrake_torque := 2200.0
+## How much of the way the front wheels would turn to follow the car's slide they turn by
+## themselves when you let go of the steering (the tyres pull the wheel straight).
+var self_align := 0.55
+## Engine and gearbox figures from the car's data file ({} uses the game's defaults).
+var engine := {}
 
 # Steering. Less lock is available at speed so keyboard steering stays usable.
 var max_steer := deg_to_rad(35.0)
 var steer_grip_accel := 8.0
 var steer_allowance := deg_to_rad(1.5)
-var steer_in_rate := 1.8
-var steer_out_rate := 3.0
+var steer_in_rate := 2.8
+var steer_out_rate := 4.0
 
 # Driver's eyes. New Zealand cars are right-hand drive.
 var eye_position := Vector3(0.37, 0.62, 0.15)

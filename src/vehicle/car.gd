@@ -7,6 +7,7 @@ const Spec = preload("res://src/vehicle/vehicle_spec.gd")
 const Gearbox = preload("res://src/vehicle/gearbox.gd")
 const Pad = preload("res://src/input/gamepad.gd")
 const Tyre = preload("res://src/vehicle/tyre_model.gd")
+const Drivetrain = preload("res://src/vehicle/drivetrain.gd")
 const Visuals = preload("res://src/vehicle/car_visuals.gd")
 
 const LAYER_VEHICLE := 8
@@ -21,6 +22,14 @@ const SURFACES := {"road": [1.0, 0.015], "ground": [0.6, 0.06]}
 
 var spec = Spec.new()
 var gearbox = Gearbox.new()
+## Engine, clutch and gears (set up in _ready from the spec).
+var drivetrain = Drivetrain.new()
+## Clutch kick: hold it, rev the engine, let go to shock the rear tyres into spinning.
+var input_clutch := false
+## True while the steering comes from a controller stick (smooth) rather than the keys.
+var input_stick := false
+var _throttle := 0.0
+var _brake := 0.0
 ## When false, set the input_ values from code (used by the tests).
 var keyboard := true
 var input_forward := false
@@ -46,6 +55,17 @@ func wheel_turn(ratio: float) -> float:
 ## One Dictionary per wheel, in the order given by spec.wheel_mounts().
 var wheels: Array[Dictionary] = []
 var wheels_on_ground := 0
+## What the car feels like, for controller vibration and the dashboard. Updated every step.
+## front_slip and rear_slip: 0 gripping, 1 at the limit, above 1 sliding. steer_torque: -1 to 1,
+## the way and how hard the tyres pull the steering wheel (negative pulls right). bump: how hard
+## the suspension was hit. drift_angle: radians between where the car points and where it goes.
+var feedback := {"front_slip": 0.0, "rear_slip": 0.0, "steer_torque": 0.0, "bump": 0.0,
+	"drift_angle": 0.0, "limiter": false, "lockup": 0.0, "kerb": 0.0, "road": 0.0, "abs": 0.0}
+## kerb: 0 to 1, one wheel hit something the others did not (a kerb, a rumble strip, a pothole).
+## road: 0 to 1, how much the suspension is jittering (rough surface). abs: 0 to 1, braking
+## right at the limit of the tyres. Smoothed over time in _update_feedback.
+var _kerb := 0.0
+var _road := 0.0
 var _visuals
 
 
@@ -68,9 +88,11 @@ func _ready() -> void:
 	for i in mounts.size():
 		wheels.append({
 			"mount": mounts[i], "front": i < 2, "grounded": false, "surface": "",
-			"length": spec.suspension_rest + spec.wheel_radius, "spin": 0.0,
-			"contact": Vector3.ZERO, "normal": Vector3.UP,
+			"length": spec.suspension_rest + spec.wheel_radius, "spin": 0.0, "omega": 0.0,
+			"contact": Vector3.ZERO, "normal": Vector3.UP, "usage": 0.0, "slip_angle": 0.0,
+			"rising": 0.0, "load": 0.0, "side_force": 0.0,
 		})
+	drivetrain.setup(spec.power, spec.engine)
 	_visuals = Visuals.new()
 	add_child(_visuals)
 	_visuals.build(spec)
@@ -113,37 +135,88 @@ func _physics_process(delta: float) -> void:
 		pedal_forward, pedal_back)
 	var throttle: float = pedals["throttle"]
 	var brake: float = pedals["brake"]
-	var drive := 0.0
-	if gearbox.reverse:
-		var fade := clampf((spec.reverse_speed - absf(speed)) / 2.0, 0.0, 1.0)
-		drive = -spec.reverse_force * throttle * fade
+	if pedal_forward < 0.0:
+		# A key is all or nothing, so the pedals ease in and out the way a foot does.
+		_throttle = move_toward(_throttle, throttle, (4.0 if throttle > _throttle else 8.0) * delta)
+		_brake = move_toward(_brake, brake, (6.0 if brake > _brake else 10.0) * delta)
+		throttle = _throttle
+		brake = _brake
 	else:
-		drive = minf(spec.max_drive_force, spec.power / maxf(absf(speed), 1.0)) * throttle
+		_throttle = throttle
+		_brake = brake
 	_steer(speed, delta)
 	apply_central_force(-linear_velocity * linear_velocity.length() * spec.drag)
 
 	var up := global_basis.y.normalized()
 	_find_surfaces(up)
+
+	# Engine and gearbox: how hard the driven wheels are pushed.
+	var direction := -1.0 if gearbox.reverse else 1.0
+	var sliding: bool = absf(float(feedback["drift_angle"])) > 0.2 and speed > 4.0
+	var engine: Dictionary = drivetrain.step(throttle, _driven_omega() * direction, gearbox.reverse,
+		1.0 if input_clutch else 0.0, sliding, delta,
+		linear_velocity.length() / spec.wheel_radius)
+	var drive_torque: float = float(engine["torque"]) * direction
+	if gearbox.reverse:
+		# Reverse is limited in speed and a little gentler.
+		drive_torque *= 0.7 * clampf((spec.reverse_speed - absf(speed)) / 2.0, 0.0, 1.0)
+	var reflected: float = float(engine["inertia"])
+	var torques := _split_torque(drive_torque)
+
 	# All wheels are measured first because the anti-roll bar compares pairs.
 	for i in wheels.size():
-		if wheels[i]["grounded"]:
-			_apply_wheel(i, up, drive, brake, delta)
+		_apply_wheel(i, up, torques[i], reflected, brake, delta)
 	for wheel in wheels:
-		var radius: float = spec.wheel_radius
-		if not (input_handbrake and not wheel["front"]):
-			wheel["spin"] = fmod(wheel["spin"] - speed / radius * delta, TAU)
+		wheel["spin"] = fmod(wheel["spin"] - wheel["omega"] * delta, TAU)
+	_update_feedback(speed)
 	_visuals.refresh(self)
+
+
+## How fast the driven wheels turn (rad/s, forward positive), weighted by how much of the
+## engine's power each one gets.
+func _driven_omega() -> float:
+	var total := 0.0
+	var weight := 0.0
+	for wheel in wheels:
+		var share: float = _drive_weight(wheel)
+		total += wheel["omega"] * share
+		weight += share
+	return total / maxf(weight, 0.0001)
+
+
+func _drive_weight(wheel: Dictionary) -> float:
+	return (spec.front_drive_share if wheel["front"] else 1.0 - spec.front_drive_share) * 0.5
+
+
+## The drive torque for each wheel: split front to rear, then across each axle by a limited-slip
+## differential that locks the two wheels together as the power goes up.
+func _split_torque(total: float) -> Array[float]:
+	var result: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	for axle in 2:
+		var share: float = spec.front_drive_share if axle == 0 else 1.0 - spec.front_drive_share
+		var torque := total * share
+		if absf(torque) < 0.001:
+			continue
+		var left: int = axle * 2
+		var spread: float = float(wheels[left]["omega"]) - float(wheels[left + 1]["omega"])
+		var most: float = spec.diff_power * absf(torque) * 0.5 + spec.diff_preload
+		var shift := clampf(spread * 30.0, -most, most)
+		result[left] = torque * 0.5 - shift
+		result[left + 1] = torque * 0.5 + shift
+	return result
 
 
 func _read_keyboard() -> void:
 	input_forward = Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)
 	input_back = Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)
 	input_steer = 0.0
+	input_stick = false
 	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
 		input_steer += 1.0
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
 		input_steer -= 1.0
 	input_handbrake = Input.is_physical_key_pressed(KEY_SPACE)
+	input_clutch = Input.is_physical_key_pressed(KEY_SHIFT)
 	# A controller adds to the keyboard: triggers for the pedals, the left stick to steer.
 	pedal_forward = -1.0
 	pedal_back = -1.0
@@ -155,14 +228,31 @@ func _read_keyboard() -> void:
 		var wheel := Pad.steer()
 		if absf(wheel) > 0.0:
 			input_steer = -wheel
+			input_stick = true
 		input_handbrake = input_handbrake or Pad.handbrake()
+		input_clutch = input_clutch or Pad.is_down(JOY_BUTTON_LEFT_STICK)
 
 
 func _steer(speed: float, delta: float) -> void:
 	var wheelbase: float = spec.rear_axle_z - spec.front_axle_z
 	var limit: float = minf(spec.max_steer,
 		atan(wheelbase * spec.steer_grip_accel / maxf(speed * speed, 1.0)) + spec.steer_allowance)
+	# Where the front wheels would have to point to follow the way the front of the car is going.
+	var front := global_basis.inverse() * _velocity_at(to_global(Vector3(0.0, 0.0, spec.front_axle_z)))
+	var aligned := 0.0
+	if speed > 2.0 and front.z < 0.0:
+		aligned = clampf(-atan2(front.x, -front.z), -spec.max_steer, spec.max_steer)
+	# A stick moves smoothly, so it may use more of the lock at speed than keys can.
+	if input_stick:
+		limit = maxf(limit, spec.max_steer * 0.25)
+	# Steering into a slide (opposite lock) is allowed as far as the slide needs, however fast the
+	# car is going; otherwise a pad or keys could not catch a drift.
+	if input_steer * aligned > 0.0:
+		limit = minf(spec.max_steer, maxf(limit, absf(aligned) + 0.04))
 	var target := input_steer * limit
+	if input_steer == 0.0:
+		# Hands off: the tyres pull the wheels toward the way the car is sliding.
+		target = aligned * spec.self_align
 	var rate: float = spec.steer_out_rate if absf(target) < absf(steer_angle) else spec.steer_in_rate
 	steer_angle = move_toward(steer_angle, target, rate * delta)
 	steer_display = lerpf(steer_display, steer_angle, 1.0 - exp(-delta * 5.0))
@@ -190,49 +280,135 @@ func _find_surfaces(up: Vector3) -> void:
 		wheel["surface"] = str(hit["collider"].get_meta("surface", "ground"))
 
 
-func _apply_wheel(index: int, up: Vector3, drive: float, brake: float, delta: float) -> void:
+func _apply_wheel(index: int, up: Vector3, drive_torque: float, reflected: float,
+		brake: float, delta: float) -> void:
 	var wheel: Dictionary = wheels[index]
-	var mount := to_global(wheel["mount"])
-	var normal: Vector3 = wheel["normal"]
-	var contact: Vector3 = wheel["contact"]
-	var reach: float = spec.suspension_rest + spec.wheel_radius
-
-	# Suspension. Wheels 0-1 and 2-3 are axle pairs.
-	var compression: float = reach - wheel["length"]
-	var partner: float = reach - wheels[index ^ 1]["length"]
-	var rising := _velocity_at(mount).dot(up)
-	var damping: float = spec.damper_compress if rising < 0.0 else spec.damper_extend
-	var load_force: float = spec.spring * compression - damping * rising \
-		+ spec.anti_roll * (compression - partner)
-	var bump_start: float = spec.suspension_rest * 0.75
-	if compression > bump_start:
-		load_force += spec.bump_stop * (compression - bump_start)
-	load_force = clampf(load_force, 0.0, spec.mass * GRAVITY * 1.5)
-	apply_force(normal * load_force, mount - global_position)
-	if load_force <= 0.0:
-		return
-
-	# Tyre.
+	var radius: float = spec.wheel_radius
 	var front: bool = wheel["front"]
-	var surface: Array = SURFACES.get(wheel["surface"], SURFACES["ground"])
-	var grip: float = surface[0]
-	var heading := (-global_basis.z).rotated(up, steer_angle if front else 0.0)
-	heading = (heading - normal * heading.dot(normal)).normalized()
-	var right := heading.cross(normal)
-	var velocity := _velocity_at(contact)
-	var mass_share := load_force / GRAVITY
-	var force := Vector3.ZERO
-	if input_handbrake and not front:
-		var sliding := velocity - normal * velocity.dot(normal)
-		force = Tyre.locked(sliding, load_force, grip, mass_share, delta)
+	# Wheels that are driven also turn their share of the engine (seen through the gearbox).
+	var inertia: float = spec.wheel_inertia + reflected * _drive_weight(wheel)
+	var omega: float = wheel["omega"]
+	wheel["usage"] = 0.0
+	wheel["load"] = 0.0
+	wheel["side_force"] = 0.0
+	var tyre_force := 0.0  # Forward force the road puts on the car through this tyre.
+	if wheel["grounded"]:
+		var mount := to_global(wheel["mount"])
+		var normal: Vector3 = wheel["normal"]
+		var contact: Vector3 = wheel["contact"]
+		var reach: float = spec.suspension_rest + radius
+
+		# Suspension. Wheels 0-1 and 2-3 are axle pairs.
+		var compression: float = reach - wheel["length"]
+		var partner: float = reach - wheels[index ^ 1]["length"]
+		var rising := _velocity_at(mount).dot(up)
+		wheel["rising"] = rising
+		var damping: float = spec.damper_compress if rising < 0.0 else spec.damper_extend
+		var load_force: float = spec.spring * compression - damping * rising \
+			+ spec.anti_roll * (compression - partner)
+		var bump_start: float = spec.suspension_rest * 0.75
+		if compression > bump_start:
+			load_force += spec.bump_stop * (compression - bump_start)
+		load_force = clampf(load_force, 0.0, spec.mass * GRAVITY * 1.5)
+		apply_force(normal * load_force, mount - global_position)
+		wheel["load"] = load_force
+		if load_force > 0.0:
+			var surface: Array = SURFACES.get(wheel["surface"], SURFACES["ground"])
+			var grip: float = surface[0] * (spec.grip_front if front else spec.grip_rear)
+			var slide: float = spec.slide_front if front else spec.slide_rear
+			var heading := (-global_basis.z).rotated(up, steer_angle if front else 0.0)
+			heading = (heading - normal * heading.dot(normal)).normalized()
+			var right := heading.cross(normal)
+			var velocity := _velocity_at(contact)
+			var v_long := velocity.dot(heading)
+			var v_side := velocity.dot(right)
+			var mass_share := load_force / GRAVITY
+			# The reduced mass of this tyre: how much it takes to change the slip in one step.
+			var spin_mass := inertia / (radius * radius)
+			var reduced := 1.0 / (1.0 / mass_share + 1.0 / spin_mass)
+			var floor_speed: float = Tyre.SLIP_FLOOR_SPEED
+			var slip_ratio := (omega * radius - v_long) / maxf(absf(v_long), floor_speed * 0.5)
+			var slip_angle := atan2(v_side, maxf(absf(v_long), floor_speed))
+			var force := Tyre.combined(load_force, slip_ratio, slip_angle, grip,
+				spec.peak_slip_ratio, spec.peak_slip, slide)
+			# Forces may stop sliding but never reverse it within one step.
+			var most_long := absf(omega * radius - v_long) * reduced / delta
+			var most_side := absf(v_side) * mass_share / delta
+			force.x = clampf(force.x, -most_long, most_long)
+			force.y = clampf(force.y, -most_side, most_side)
+			# Rolling resistance (more on grass).
+			var rolling := minf(surface[1] * load_force, absf(v_long) * mass_share / delta)
+			force.x -= signf(v_long) * rolling
+			apply_force(heading * force.x + right * force.y,
+				contact + up * FORCE_HEIGHT - global_position)
+			tyre_force = force.x
+			wheel["side_force"] = force.y
+			var amount := Vector2(slip_ratio / spec.peak_slip_ratio, slip_angle / spec.peak_slip).length()
+			wheel["usage"] = amount
+			wheel["slip_angle"] = slip_angle
 	else:
-		var drive_share: float = spec.front_drive_share if front else 1.0 - spec.front_drive_share
+		wheel["rising"] = 0.0
+	# The wheel itself: drive torque turns it, the road's push back slows it, the brake stops it.
+	omega += (drive_torque - tyre_force * radius) / inertia * delta
+	var brake_torque := 0.0
+	if input_handbrake and not front:
+		brake_torque = spec.handbrake_torque
+	else:
 		var brake_share: float = spec.front_brake_share if front else 1.0 - spec.front_brake_share
-		var resist: float = spec.brake_force * brake * brake_share * 0.5 + surface[1] * load_force
-		var tyre: Vector2 = Tyre.rolling(load_force, velocity.dot(heading), velocity.dot(right),
-			drive * drive_share * 0.5, resist, grip, spec.peak_slip, mass_share, delta)
-		force = heading * tyre.x + right * tyre.y
-	apply_force(force, contact + up * FORCE_HEIGHT - global_position)
+		brake_torque = spec.brake_force * brake * brake_share * 0.5 * radius
+	if brake_torque > 0.0:
+		omega -= signf(omega) * minf(brake_torque / inertia * delta, absf(omega))
+	wheel["omega"] = omega
+
+
+## Works out the numbers the controller vibration and dashboard use.
+func _update_feedback(speed: float) -> void:
+	var front_use := 0.0
+	var rear_use := 0.0
+	var side := 0.0
+	var bump := 0.0
+	var lockup := 0.0
+	var rear_angle := 0.0
+	for wheel in wheels:
+		if wheel["front"]:
+			front_use = maxf(front_use, wheel["usage"])
+			# Tyres pull the steering straight, less and less as they begin to slide.
+			var pull := 1.0 - 0.85 * smoothstep(0.5, 1.8, wheel["usage"])
+			side += float(wheel["side_force"]) * pull
+		else:
+			rear_use = maxf(rear_use, wheel["usage"])
+			if absf(wheel["slip_angle"]) > absf(rear_angle):
+				rear_angle = wheel["slip_angle"]
+		bump = maxf(bump, absf(float(wheel["rising"])))
+		if wheel["grounded"] and absf(float(wheel["omega"])) * spec.wheel_radius < absf(speed) * 0.2 \
+				and absf(speed) > 3.0:
+			lockup = 1.0
+	feedback["front_slip"] = front_use
+	feedback["rear_slip"] = rear_use
+	feedback["steer_torque"] = clampf(side / (spec.mass * GRAVITY * 0.35), -1.0, 1.0)
+	feedback["bump"] = bump
+	feedback["lockup"] = lockup
+	# Kerb: one wheel of an axle moving up or down much faster than its partner.
+	var dt := get_physics_process_delta_time()
+	var odd := 0.0
+	var jitter := 0.0
+	for axle in 2:
+		var a: float = absf(float(wheels[axle * 2]["rising"]))
+		var b: float = absf(float(wheels[axle * 2 + 1]["rising"]))
+		odd = maxf(odd, absf(a - b))
+		jitter += (a + b) * 0.5
+	var hit := smoothstep(0.35, 1.4, odd) if absf(speed) > 2.0 else 0.0
+	_kerb = maxf(_kerb - dt * 8.0, hit)
+	# Road: the steady small movement of the suspension, smoothed so it reads as texture.
+	var texture := smoothstep(0.03, 0.4, jitter * 0.5) if absf(speed) > 2.0 else 0.0
+	_road = lerpf(_road, texture, clampf(dt * 10.0, 0.0, 1.0))
+	feedback["kerb"] = _kerb
+	feedback["road"] = _road
+	# ABS: braking while the tyres are at or past their limit (this car has no ABS to stop it).
+	var at_limit := smoothstep(0.9, 1.5, maxf(front_use, rear_use))
+	feedback["abs"] = at_limit if (_brake > 0.3 and absf(speed) > 3.0) else 0.0
+	feedback["limiter"] = drivetrain.limiter
+	feedback["drift_angle"] = rear_angle if absf(speed) > 4.0 else 0.0
 
 
 func _velocity_at(point: Vector3) -> Vector3:

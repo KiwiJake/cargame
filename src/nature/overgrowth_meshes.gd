@@ -17,13 +17,13 @@ static func make() -> Dictionary:
 	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
 	# Slim blades that bend over, each in two pieces, dark at the root and bright at the tip.
-	for blade in 26:
+	for blade in 44:
 		var angle := random.randf() * TAU
-		var foot := Vector3(cos(angle), 0.0, sin(angle)) * random.randf_range(0.0, 0.15)
+		var foot := Vector3(cos(angle), 0.0, sin(angle)) * random.randf_range(0.0, 0.18)
 		var way := random.randf() * TAU
-		var height := random.randf_range(0.16, 0.42)
+		var height := random.randf_range(0.18, 0.50)
 		var lean := Vector3(cos(way), 0.0, sin(way)) * random.randf_range(0.04, 0.20)
-		var side := Vector3(-sin(way), 0.0, cos(way)) * random.randf_range(0.009, 0.016)
+		var side := Vector3(-sin(way), 0.0, cos(way)) * random.randf_range(0.010, 0.021)
 		var middle := foot + lean * 0.3 + Vector3(0.0, height * 0.58, 0.0)
 		var tip := foot + lean + Vector3(0.0, height * 0.9, 0.0)
 		# Some blades have gone dry. Alpha is how far the wind moves a corner.

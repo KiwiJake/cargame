@@ -3,6 +3,7 @@ extends "res://src/roads/road_world.gd"
 ## added to the scene in small pieces so that loading does not cause a stutter.
 
 const Structures = preload("res://src/structures/structure_builder.gd")
+const HouseInterior = preload("res://src/buildings/house_interior.gd")
 const LagNotes = preload("res://src/diagnostics/lag_notes.gd")
 const TreeMeshes = preload("res://src/vegetation/tree_meshes.gd")
 ## Trees are grouped in squares this wide, so that each group can switch between its
@@ -12,6 +13,10 @@ const TREE_GROUP := 64.0
 ## Corners in one piece of ground or building collision (2000 triangles). One
 ## shape for a whole cell takes too long to prepare in a single frame.
 const PIECE := 6000
+## Houses get rooms behind their doorway within this distance of the player (metres), and
+## lose them beyond the second distance.
+const BUILD_RANGE := 90.0
+const DROP_RANGE := 130.0
 
 var cell: Vector2i
 var triangle_count := 0
@@ -24,6 +29,11 @@ var _ground: Dictionary = {}
 var _buildings: Array = []
 var _walls := PackedVector3Array()
 var building_count := 0
+## Houses with a doorway, from the building builder, and the rooms built behind them while
+## the player is near: index -> Node3D (null if the rooms could not be made).
+var _entrances: Array = []
+var _entrance_spots := PackedVector2Array()
+var _interiors: Dictionary = {}
 var _trees: Array = []
 var _trunks := PackedVector3Array()
 var _result: Dictionary = {}  # Bridge and tunnel geometry waiting to be added.
@@ -68,6 +78,10 @@ func setup(cell_id: Vector2i, result: Dictionary, shared_materials: Dictionary) 
 	_buildings = result["buildings"]
 	_walls = result["walls"]
 	building_count = result["building_count"]
+	_entrances = result.get("entrances", [])
+	for entrance: Dictionary in _entrances:
+		_entrance_spots.append((entrance["a"] as Vector2)
+			+ (entrance["along"] as Vector2) * (float(entrance["from"]) + float(entrance["to"])) * 0.5)
 	_trees = result["trees"]
 	_trunks = result["trunks"]
 	_tunnels = result["tunnels"]
@@ -110,6 +124,78 @@ func is_complete() -> bool:
 		and _signs.is_empty() and _shops.is_empty() and _lamps.is_empty() and _lights.is_empty() \
 		and _fences.is_empty() and _street_life.is_empty() and _extras.is_empty() \
 		and _overgrowth.is_empty() and _next >= _tiles.size()
+
+
+## Builds the rooms of houses whose doorway is within BUILD_RANGE of the player (a position
+## in this cell's own coordinates) and removes those of houses beyond DROP_RANGE.
+## A few are made per call, so that walking up to a street of houses does not stutter.
+func update_interiors(local: Vector2) -> void:
+	if _held or _entrances.is_empty():
+		return
+	var made := 0
+	for i in _entrances.size():
+		var distance := _entrance_spots[i].distance_to(local)
+		if _interiors.has(i):
+			if distance > DROP_RANGE:
+				var old = _interiors[i]
+				_interiors.erase(i)
+				if old != null:
+					old.queue_free()
+		elif distance < BUILD_RANGE and made < 2:
+			made += 1
+			var room = HouseInterior.new().create(_entrances[i], _terrain.height,
+				materials["building"])
+			_interiors[i] = room
+			if room != null:
+				add_child(room)
+
+
+## The nearest front door within "reach" metres of "local" (a position in this cell's own
+## coordinates) that has its rooms built, or -1.
+func nearest_door(local: Vector2, reach: float) -> int:
+	var best := -1
+	var best_distance := reach
+	for i in _interiors:
+		if _interiors[i] == null:
+			continue
+		var distance := _entrance_spots[i].distance_to(local)
+		if distance < best_distance:
+			best_distance = distance
+			best = i
+	return best
+
+
+## For the stats screen and for telling the person why no door answered: how many house
+## doors this cell has, how many have rooms built, and the distance to the nearest one.
+func door_info(local: Vector2) -> Dictionary:
+	var built := 0
+	for i in _interiors:
+		if _interiors[i] != null:
+			built += 1
+	var nearest := INF
+	for spot in _entrance_spots:
+		nearest = minf(nearest, spot.distance_to(local))
+	return {"doors": _entrances.size(), "built": built, "nearest": nearest}
+
+
+## True if that door is open or opening.
+func door_is_open(index: int) -> bool:
+	if not _interiors.has(index) or _interiors[index] == null:
+		return false
+	return bool((_interiors[index].get_meta("leaf") as Node3D).get_meta("open", false))
+
+
+## Swings the door open or shut. Returns true if it is now open.
+func toggle_door(index: int) -> bool:
+	if not _interiors.has(index) or _interiors[index] == null:
+		return false
+	var leaf: Node3D = _interiors[index].get_meta("leaf")
+	var opening := not bool(leaf.get_meta("open", false))
+	leaf.set_meta("open", opening)
+	var swing := create_tween()
+	swing.tween_property(leaf, "rotation:y", -HouseInterior.DOOR_OPEN if opening else 0.0, 0.55) \
+		.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	return opening
 
 
 ## Hides the cell and leaves it without collision until show_now(). Call before

@@ -24,12 +24,15 @@ const GARAGE_WIDE := 4.8
 const BAY_WIDE := 4.4
 ## How far the gable bay stands out from the wall.
 const BAY_OUT := 0.6
+## The doorway cut in the front wall.
+const DOOR_WIDE := 1.0
 
 var _builder  # The building builder, for walls, roof and collision.
 var _ground: Callable
 var _a := Vector2.ZERO  # Start of the wall being decorated.
 var _along := Vector2.RIGHT
 var _out := Vector2.UP
+var _door := {}  # The front door: {a (start of its wall), out, from, to}.
 
 
 ## "streets" is [[a, b, half width], ...] near the house. "points" runs anticlockwise
@@ -41,8 +44,6 @@ func build(builder, points: PackedVector2Array, box: Dictionary, base: float, hi
 	var top := high + WALL
 	var brick: Color = BRICKS[pick % BRICKS.size()]
 	brick.a = BRICK
-	for i in points.size():
-		builder._add_wall(points[i], points[(i + 1) % points.size()], base, high, top, brick, true)
 	var rise := clampf(float(box["half_short"]) * 0.45, 1.2, 2.4)
 	builder._add_pitched_roof(points, box, top, rise, true, ROOF, brick)
 	_fascia(points, top)
@@ -108,6 +109,17 @@ func build(builder, points: PackedVector2Array, box: Dictionary, base: float, hi
 	if not garden_wall.is_empty():
 		_face(garden_wall[1], garden_wall[2])
 		_garden(float(garden_wall[0]), streets, pick, mirrored, garage_done)
+	# The walls, with the front door left open so that it can be walked through.
+	for i in points.size():
+		var a := points[i]
+		var b := points[(i + 1) % points.size()]
+		var span: Array = []
+		if not _door.is_empty() and _door["a"] == a:
+			span = [_door["from"], _door["to"]]
+		var cut: bool = builder._add_wall(a, b, base, high, top, brick, true, span)
+		if cut and not span.is_empty():
+			builder.add_entrance(points, box, high, top, pick, a, (b - a).normalized(),
+				_door["out"], _door["from"], _door["to"])
 
 
 ## Distance along the wall of something "wide" that starts "used" metres in, counted
@@ -161,10 +173,15 @@ func _garage(s: float, floor_y: float) -> void:
 
 
 func _front_door(s: float, floor_y: float) -> void:
-	_panel(s, s + 1.5, floor_y - 0.1, floor_y + 2.25, 0.025, WHITE)
-	_panel(s + 0.06, s + 1.04, floor_y - 0.1, floor_y + 2.18, 0.035, Color(0.52, 0.45, 0.37))
-	_panel(s + 0.9, s + 0.96, floor_y + 0.95, floor_y + 1.1, 0.05, Color(0.75, 0.76, 0.78))
-	_panel(s + 1.12, s + 1.44, floor_y + 0.15, floor_y + 2.18, 0.035, Color(0.10, 0.13, 0.17),
+	# The opening itself is cut in the wall (see build); this is its frame, the sidelight
+	# beside it and the lintel.
+	_door = {"a": _a, "out": _out, "from": s + 0.05, "to": s + 0.05 + DOOR_WIDE}
+	var opening: float = _door["to"]
+	_panel(s - 0.04, s + 0.05, floor_y - 0.1, floor_y + 2.2, 0.025, WHITE)
+	_panel(opening, opening + 0.09, floor_y - 0.1, floor_y + 2.2, 0.025, WHITE)
+	_panel(s - 0.04, opening + 0.09, floor_y + 2.1, floor_y + 2.2, 0.03, WHITE)
+	_panel(opening + 0.09, s + 1.5, floor_y - 0.1, floor_y + 2.25, 0.025, WHITE)
+	_panel(opening + 0.15, s + 1.44, floor_y + 0.15, floor_y + 2.18, 0.035, Color(0.10, 0.13, 0.17),
 		GLASS)
 
 

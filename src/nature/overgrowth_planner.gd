@@ -71,9 +71,14 @@ func plan(ways: Array, terrain, inside: Rect2) -> void:
 							+ along * random.randf_range(-0.6, 0.6), number,
 							random.randf_range(0.2, 0.5), random)
 					# Uncut grass behind the footpath.
-					if random.randf() < 0.6 * AMOUNT:
+					if random.randf() < 0.7 * AMOUNT:
 						_add("tuft", middle + out * (half + random.randf_range(1.95, 2.25)),
 							number, random.randf_range(0.8, 1.5), random)
+					# A second, ragged row further back, so the verge looks deep and not a line.
+					if random.randf() < 0.3 * AMOUNT:
+						_add("tuft", middle + out * (half + random.randf_range(2.4, 3.6))
+							+ along * random.randf_range(-0.6, 0.6), number,
+							random.randf_range(0.7, 1.4), random)
 					# Leaves blown into the gutter.
 					if random.randf() < 0.22 * AMOUNT:
 						_add("leaves", middle + out * (half - random.randf_range(0.2, 0.6)),

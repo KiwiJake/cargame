@@ -143,12 +143,10 @@ func _build_gear_indicator() -> void:
 
 
 func _update_dash(car) -> void:
-	var reversing: bool = car.gearbox.reverse
-	var go: bool = car.input_back if reversing else car.input_forward
-	var stop: bool = car.input_forward if reversing else car.input_back
-	var throttle: float = 1.0 if go and not stop else 0.0
-	engine.update(car.forward_speed(), car.spec.wheel_radius, throttle, reversing,
-		get_physics_process_delta_time())
+	# The dashboard and the engine sound read the car's real engine and gearbox.
+	engine.rpm = car.drivetrain.rpm
+	engine.gear = car.drivetrain.gear
+	engine.reverse = car.drivetrain.reverse
 	_gear.text = engine.gear_text()
 	for needle in _needles:
 		var value: float = engine.rpm

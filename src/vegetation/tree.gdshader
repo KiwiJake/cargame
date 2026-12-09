@@ -6,6 +6,9 @@ uniform vec3 sun_direction = vec3(0.45, 0.68, -0.58);
 // How much of each season shows.
 uniform float autumn : hint_range(0.0, 1.0) = 0.0;
 uniform float winter : hint_range(0.0, 1.0) = 0.0;
+// How hard the wind blows (0 calm, 1 storm) and where it blows towards.
+uniform float wind : hint_range(0.0, 1.0) = 0.25;
+uniform vec2 wind_direction = vec2(0.94, 0.33);
 uniform float spring : hint_range(0.0, 1.0) = 0.0;
 
 varying float tint;
@@ -35,9 +38,16 @@ void vertex() {
 	crown = VERTEX;
 	vec3 root = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	float phase = float(INSTANCE_ID) * 1.7;
-	float bend = max(VERTEX.y - 2.0, 0.0) * 0.022;
+	float height = max(VERTEX.y - 2.0, 0.0);
+	// Gusts roll over the trees in the direction of the wind; in a calm they barely stir.
+	float gust = 0.5 + 0.5 * sin(dot(root.xz, wind_direction) * 0.05 - TIME * (0.8 + 1.6 * wind));
+	float bend = height * 0.022 * (0.6 + 2.4 * wind);
 	VERTEX.x += sin(TIME * 1.4 + phase) * bend;
 	VERTEX.z += cos(TIME * 1.1 + phase) * bend * 0.6;
+	// The steady lean away from the wind (in world metres, turned into the tree's own frame).
+	vec3 lean = vec3(wind_direction.x, 0.0, wind_direction.y) * height * 0.03 * wind * (0.4 + gust);
+	float scale2 = max(dot(MODEL_MATRIX[0].xyz, MODEL_MATRIX[0].xyz), 0.0001);
+	VERTEX += transpose(mat3(MODEL_MATRIX)) * lean / scale2;
 	tint = fract(float(INSTANCE_ID) * 0.6180339 + root.x * 0.001);
 	// Repeats every 100 m, so moving the world back to zero changes nothing.
 	vec2 place = floor(mod(root.xz, vec2(100.0)));

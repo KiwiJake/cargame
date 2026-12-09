@@ -321,7 +321,7 @@ func _build(data) -> Dictionary:
 		"lining": structures.lining_arrays(), "tunnels": structures.tunnels,
 		"openings": openings,
 		"buildings": buildings.mesh_arrays(), "walls": buildings.solid,
-		"building_count": buildings.count,
+		"building_count": buildings.count, "entrances": buildings.entrances,
 		"trees": planter.placed, "trunks": planter.solid}
 
 

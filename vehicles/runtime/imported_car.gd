@@ -21,6 +21,9 @@ func load_car(folder: String) -> bool:
 	car_dir = folder
 	var values := ImportedSpec.new()
 	values.apply(car_data["godot_spec"])
+	var dash = car_data.get("dash")
+	if dash is Dictionary and (dash as Dictionary).get("engine") is Dictionary:
+		values.engine = (dash as Dictionary)["engine"]
 	spec = values
 	return true
 

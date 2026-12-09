@@ -4,6 +4,7 @@ extends Node3D
 
 const ConfigLoader = preload("res://src/map/config_loader.gd")
 const Pad = preload("res://src/input/gamepad.gd")
+const ForceFeedback = preload("res://src/input/force_feedback.gd")
 const CarEntry = preload("res://src/character/car_entry.gd")
 const CarDoors = preload("res://src/vehicle/car_doors.gd")
 const CarWindows = preload("res://src/vehicle/car_windows.gd")
@@ -73,6 +74,7 @@ var _on_foot := false
 ## Climbing into or out of the car (see car_entry.gd).
 var _entry = CarEntry.new()
 ## The car's openable doors (see car_doors.gd). Null if they could not be built.
+var _rumble = ForceFeedback.new()
 var _doors = null
 ## The side windows (see car_windows.gd). Null until a car is placed.
 var _windows = null
@@ -81,6 +83,7 @@ const RADIO_HEARD_FROM := 22.0
 const RADIO_CLOSE := 2.5
 ## Sitting in the passenger seat: the car is parked and cannot be driven from here.
 var _passenger := false
+var _door_hinted := false  # The "press E" line has been shown for the door you are at.
 var _entry_passenger := false
 var _exit_door := Vector3.ZERO
 var _wheel_centre := Vector3.ZERO  # Steering wheel centre, in the car's space.
@@ -255,6 +258,7 @@ func _process(delta: float) -> void:
 	_turn_driver_hands()
 	_update_gps(delta)
 	_update_sound(delta)
+	_rumble.update(_car, not _on_foot and not _passenger and not _entry.active, delta)
 	_travel_step()
 	_save_timer -= delta
 	if _save_timer <= 0.0:
@@ -344,6 +348,7 @@ func _physics_process(_delta: float) -> void:
 				_walker.force_update_transform()
 				_walker.reset_physics_interpolation()
 	_streamer.update(_here())
+	_door_hint()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -381,6 +386,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_car_lights.toggle_left()
 	elif event.physical_keycode == KEY_E and _car_lights != null and not _on_foot:
 		_car_lights.toggle_right()
+	elif event.physical_keycode == KEY_E and _on_foot:
+		_use_door()
 	elif event.physical_keycode == KEY_C:
 		_toggle_windows()
 	elif event.physical_keycode == KEY_Z and _car_lights != null and not _on_foot:
@@ -416,7 +423,9 @@ func _pad_button(button: int) -> void:
 		JOY_BUTTON_BACK:
 			_toggle_windows()
 		JOY_BUTTON_LEFT_SHOULDER:
-			if _car_lights != null and not _on_foot:
+			if _on_foot:
+				_use_door()
+			elif _car_lights != null:
 				_car_lights.toggle_left()
 		JOY_BUTTON_RIGHT_SHOULDER:
 			if _car_lights != null and not _on_foot:
@@ -927,6 +936,55 @@ func _walk_speed() -> float:
 	return Vector2(_walker.velocity.x, _walker.velocity.z).length()
 
 
+## E (L1 on the pad), on foot: opens or shuts the house door you are standing at.
+func _use_door() -> void:
+	if _walker == null or _streamer == null or _entry.active:
+		return
+	var here := Vector2(_walker.global_position.x, _walker.global_position.z)
+	for chunk in _streamer.chunks.values():
+		var door: int = chunk.nearest_door(here - Vector2(chunk.position.x, chunk.position.z), 2.8)
+		if door >= 0:
+			chunk.toggle_door(door)
+			if _sound != null:
+				_sound.door()
+			return
+	var info := _door_totals(here)
+	if info["doors"] == 0:
+		_notify("No house door near here. Only houses facing a street have one.", 4.0)
+	elif float(info["nearest"]) > 2.8:
+		_notify("Walk up to the front door first: the nearest is %.0f m away." % float(info["nearest"]), 4.0)
+	else:
+		_notify("That door is not ready yet (the rooms behind it are still loading). Try again.", 4.0)
+
+
+## House doors in the loaded cells: how many, how many have rooms, and the nearest one.
+func _door_totals(here: Vector2) -> Dictionary:
+	var total := {"doors": 0, "built": 0, "nearest": INF}
+	for chunk in _streamer.chunks.values():
+		var info: Dictionary = chunk.door_info(here - Vector2(chunk.position.x, chunk.position.z))
+		total["doors"] += int(info["doors"])
+		total["built"] += int(info["built"])
+		total["nearest"] = minf(float(total["nearest"]), float(info["nearest"]))
+	return total
+
+
+## While walking: tells you that the door in front of you can be opened.
+func _door_hint() -> void:
+	if not _on_foot or _walker == null or _entry.active:
+		_door_hinted = false
+		return
+	var here := Vector2(_walker.global_position.x, _walker.global_position.z)
+	var near := false
+	for chunk in _streamer.chunks.values():
+		var door: int = chunk.nearest_door(here - Vector2(chunk.position.x, chunk.position.z), 3.5)
+		if door >= 0:
+			near = true
+			if not _door_hinted:
+				_notify("Press E to %s the door." % ("close" if chunk.door_is_open(door) else "open"), 2.5)
+			break
+	_door_hinted = near
+
+
 ## F: get out of the car, or back in when standing next to it.
 func _toggle_car() -> void:
 	if _car == null or _provider == null or _entry.active:
@@ -1407,7 +1465,29 @@ func _stats_text() -> String:
 		stats["buildings"],
 		Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
-		geo[0], geo[1], _streamer.ground_height(_here())]
+		geo[0], geo[1], _streamer.ground_height(_here())] + _car_stats_text()
+
+
+## What the car's engine and wheels are doing, for finding handling problems (F3).
+func _car_stats_text() -> String:
+	var doors := ""
+	if _streamer != null:
+		var totals := _door_totals(_here())
+		doors = "\nhouse doors loaded %d, with rooms %d, nearest %s" % [totals["doors"], totals["built"],
+			("%.1f m" % float(totals["nearest"])) if float(totals["nearest"]) < 1.0e9 else "none"]
+	if _car == null or not "drivetrain" in _car:
+		return doors
+	var d = _car.drivetrain
+	var lines := "\ngear %s  rpm %.0f  clutch %s  locked %s  kick/limiter %s   keys: W %s  S %s  shift %s  space %s" % [
+		d.gear_text(), d.rpm, str(_car.input_clutch), str(d.locked), str(d.limiter),
+		str(_car.input_forward), str(_car.input_back), str(_car.input_clutch), str(_car.input_handbrake)]
+	lines += "\nspeed %.1f m/s   frozen %s   on ground %d   steer %.1f deg" % [
+		_car.forward_speed(), str(_car.freeze), _car.wheels_on_ground, rad_to_deg(_car.steer_angle)]
+	for i in _car.wheels.size():
+		var w: Dictionary = _car.wheels[i]
+		lines += "\nwheel %d  grounded %s  load %.0f N  spin %.1f rad/s  slip use %.2f  side force %.0f" % [
+			i, str(w["grounded"]), w["load"], w["omega"], w["usage"], w["side_force"]]
+	return lines + doors
 
 
 ## Writes lag_report.txt, to find the cause of stutters and freezes. The game

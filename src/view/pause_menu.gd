@@ -7,6 +7,7 @@ const Places = preload("res://src/map/places.gd")
 const SavedPlaces = preload("res://src/save/saved_places.gd")
 const MenuTheme = preload("res://src/view/menu_theme.gd")
 const CarChoice = preload("res://vehicles/runtime/car_choice.gd")
+const ForceFeedback = preload("res://src/input/force_feedback.gd")
 
 signal reset_pressed
 signal car_chosen(folder: String)
@@ -24,9 +25,10 @@ const CONTROL_GROUPS := [
 		[["W", "Up"], "Accelerate"],
 		[["S", "Down"], "Brake, then reverse"],
 		[["A", "D"], "Steer left / right (the arrow keys work too)"],
-		[["Space"], "Handbrake"],
+		[["Space"], "Handbrake (locks the rear wheels: use it to start a drift)"],
+		[["Shift"], "Clutch kick: hold, rev the engine, let go to spin the rear tyres"],
 		[["H"], "Horn"],
-		[["Q", "E"], "Left / right indicator"],
+		[["Q", "E"], "Left / right indicator (on foot, E opens and shuts a house door)"],
 		[["Z"], "Hazard lights"],
 		[["C"], "Windows down / up (with the window down you hear the radio outside, fading as you walk away)"],
 		[["K"], "Headlights: automatic / on / off"],
@@ -40,11 +42,12 @@ const CONTROL_GROUPS := [
 		[["Left stick"], "Steer, and walk on foot"],
 		[["Right stick"], "Look around"],
 		[["Square"], "Handbrake"],
+		[["L3 (press left stick)"], "Clutch kick"],
 		[["Circle"], "Horn"],
 		[["Triangle"], "Get into / out of the car"],
 		[["Cross"], "Jump (on foot)"],
 		[["L3"], "Run (on foot): press the left stick"],
-		[["L1", "R1"], "Left / right indicator"],
+		[["L1", "R1"], "Left / right indicator (on foot, L1 opens and shuts a house door)"],
 		[["Share"], "Windows down / up"],
 		[["D-pad up"], "Headlights: automatic / on / off"],
 		[["D-pad down"], "Radio on / off"],
@@ -385,6 +388,50 @@ func _add_cars_tab(tabs: TabContainer) -> void:
 		if folder == current:
 			label += "   (driving now)"
 		_button(page, label, _on_car_picked.bind(folder))
+
+	_heading(page, "Controller vibration (road feel)")
+	ForceFeedback.load_settings()
+	for row_info in ForceFeedback.SLIDERS:
+		_add_vibration_slider(page, row_info)
+	var note := Label.new()
+	note.text = "Works like the force feedback settings of a racing sim, but through the pad's\ntwo motors (Godot cannot drive a steering wheel motor). Saved on this PC."
+	note.modulate = Color(1, 1, 1, 0.7)
+	page.add_child(note)
+
+
+func _add_vibration_slider(page: Control, info: Dictionary) -> void:
+	var key: String = info["key"]
+	var top: float = info["max"]
+	var unit: String = info["unit"]
+	var row := HBoxContainer.new()
+	page.add_child(row)
+	var label := Label.new()
+	label.text = info["label"]
+	label.custom_minimum_size = Vector2(190, 0)
+	row.add_child(label)
+	var slider := HSlider.new()
+	slider.min_value = 0.0
+	slider.max_value = top
+	slider.step = info["step"]
+	slider.value = ForceFeedback.settings[key]
+	slider.custom_minimum_size = Vector2(200, 24)
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.focus_mode = Control.FOCUS_NONE
+	row.add_child(slider)
+	var shown := Label.new()
+	shown.custom_minimum_size = Vector2(70, 0)
+	shown.text = _vibration_text(slider.value, unit)
+	row.add_child(shown)
+	slider.value_changed.connect(func(value: float) -> void:
+		ForceFeedback.set_value(key, value)
+		shown.text = _vibration_text(value, unit))
+	slider.drag_ended.connect(func(_changed: bool) -> void: ForceFeedback.save())
+
+
+func _vibration_text(value: float, unit: String) -> String:
+	if unit == "km/h":
+		return "%d km/h" % roundi(value)
+	return "%d%%" % roundi(value * 100.0)
 
 
 func _on_car_picked(folder: String) -> void:

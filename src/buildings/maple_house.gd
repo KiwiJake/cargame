@@ -26,6 +26,7 @@ var _sx := 1.0
 var _sz := 1.0
 var _floor := 0.0
 var _top := 0.0
+var _map_box := {}  # The map's box round the house, kept for the rooms behind the front door.
 var _wall_u := 0.0  # "u" where the front wall being decorated starts (its right end).
 
 
@@ -35,6 +36,7 @@ func build_photo(builder, box: Dictionary, viewer: Vector2, ground: Callable,
 		streets: Array) -> void:
 	_builder = builder
 	_ground = ground
+	_map_box = box
 	var centre: Vector2 = box["centre"]
 	var axis: Vector2 = (box["axis"] as Vector2).normalized()
 	var toward := (viewer - centre).normalized()
@@ -105,10 +107,26 @@ func _walls(base: float) -> void:
 	brick.a = BRICK
 	var corners: Array[Vector2] = [Vector2(18.5, 5.5), Vector2(13, 5.5), Vector2(13, 0),
 		Vector2(7, 0), Vector2(7, 3), Vector2(0, 3), Vector2(0, DEEP), Vector2(18.5, DEEP)]
+	var outline := PackedVector2Array()
+	for corner in corners:
+		outline.append(_p(corner.x, corner.y))
+	# The front door is in the first wall, 14.0 to 13.1 along from the right: it is left open
+	# so that it can be walked through (see house_interior.gd), and shut by a door that swings.
+	var first_from := (18.5 - 14.0) * _sx
+	var door_from := first_from
+	var door_to := first_from + maxf((14.0 - 13.05) * _sx, 0.9)
 	for i in corners.size():
 		var a: Vector2 = corners[i]
 		var b: Vector2 = corners[(i + 1) % corners.size()]
-		_builder._add_wall(_p(a.x, a.y), _p(b.x, b.y), base, _floor, _top, brick, true)
+		var span: Array = [door_from, door_to] if i == 0 else []
+		var cut: bool = _builder._add_wall(_p(a.x, a.y), _p(b.x, b.y), base, _floor, _top, brick,
+			true, span)
+		if cut and i == 0:
+			var along := (_p(b.x, b.y) - _p(a.x, a.y)).normalized()
+			_door = {"a": _p(a.x, a.y), "out": Vector2(along.y, -along.x), "from": door_from,
+				"to": door_to}
+			_builder.add_entrance(outline, _map_box, _floor, _top, 0, _p(a.x, a.y), along,
+				_door["out"], door_from, door_to)
 
 
 # ----------------------------------------------------------------------------- the roof
@@ -230,9 +248,19 @@ func _wings() -> void:
 	_front_window(6.1, 6.55, 0.95, 2.1, 1)
 	# Right of it: the front door with a narrow light, and two tall windows.
 	_facing_street(18.5, 5.5)
-	_panel(_s(14.45), _s(13.05), _floor - 0.1, _floor + 2.27, 0.025, WHITE)
-	_panel(_s(14.0), _s(13.1), _floor - 0.1, _floor + 2.2, 0.035, DOOR)
-	_panel(_s(13.95), _s(13.89), _floor + 0.95, _floor + 1.1, 0.05, Color(0.75, 0.76, 0.78))
+	if _door.is_empty():
+		# No doorway could be cut (a road runs through): paint the shut door as before.
+		_panel(_s(14.45), _s(13.05), _floor - 0.1, _floor + 2.27, 0.025, WHITE)
+		_panel(_s(14.0), _s(13.1), _floor - 0.1, _floor + 2.2, 0.035, DOOR)
+		_panel(_s(13.95), _s(13.89), _floor + 0.95, _floor + 1.1, 0.05, Color(0.75, 0.76, 0.78))
+	else:
+		# The frame round the doorway; the door itself is the swinging leaf of the rooms.
+		var open_from: float = _door["from"]
+		var open_to: float = _door["to"]
+		_panel(_s(14.45), open_from, _floor - 0.1, _floor + 2.27, 0.025, WHITE)
+		if _s(13.05) - open_to > 0.02:
+			_panel(open_to, _s(13.05), _floor - 0.1, _floor + 2.27, 0.025, WHITE)
+		_panel(open_from, open_to, _floor + 2.1, _floor + 2.27, 0.03, WHITE)
 	_panel(_s(14.38), _s(14.1), _floor + 0.1, _floor + 2.2, 0.035, Color(0.10, 0.13, 0.17), GLASS)
 	_front_window(15.0, 15.75, 0.12, 2.27, 1)
 	_front_window(17.3, 18.05, 0.12, 2.27, 1)

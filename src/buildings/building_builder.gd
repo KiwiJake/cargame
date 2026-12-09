@@ -23,6 +23,9 @@ const EAVE := 0.35
 const ROAD_BUCKET := 50.0
 ## Height of the opening where a road passes through a building.
 const PASSAGE_HEIGHT := 4.8
+## The front door of an ordinary house, cut right through the wall so it can be walked through.
+const DOOR_WIDE := 1.0
+const DOOR_HIGH := 2.1
 ## Flat roofs sit this far below the top of the walls, leaving a parapet.
 const PARAPET_DEPTH := 0.55
 ## Mapped outlines sometimes overlap, putting two walls in the same place, where they
@@ -74,6 +77,9 @@ var _road_buckets: Dictionary = {}
 var _streets: Array = []
 ## Garage driveways of modern houses: [point near the front of the section, inwards].
 var driveways: Array = []
+## Houses with a doorway that can be walked through (see house_interior.gd, which furnishes
+## them when the player is near): {outline, box, floor, top, pick, a, along, out, from, to}.
+var entrances: Array = []
 ## Map ids of the buildings drawn as modern houses.
 var modern_ids: Dictionary = {}
 ## Finished buildings, so that raised parts can be stood on them.
@@ -237,10 +243,24 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 			drawn = grown_out[0]
 			if _signed_area(drawn) < 0.0:
 				drawn.reverse()
+	var door := {}
+	if house and not part and start < 0.1 and top - base > 2.6 and area >= 40.0 and area <= 500.0 \
+			and drawn.size() <= 30 and not (tags.has("shop") or tags.has("amenity")
+			or tags.has("office") or tags.has("tourism")):
+		door = _plan_door(drawn)
 	if top - base > 0.05:
 		for i in drawn.size():
-			_add_wall(drawn[i], drawn[(i + 1) % drawn.size()], base, high, top,
-				wall_color, start < 4.0)
+			var span: Array = []
+			if not door.is_empty() and door["index"] == i:
+				span = [door["from"], door["to"]]
+			var next := drawn[(i + 1) % drawn.size()]
+			var cut := _add_wall(drawn[i], next, base, high, top, wall_color, start < 4.0, span)
+			if cut and not span.is_empty():
+				var along := (next - drawn[i]).normalized()
+				var out := Vector2(along.y, -along.x)
+				_door_frame(drawn[i], along, out, door["from"], door["to"], high)
+				add_entrance(drawn, box, high, top, pick, drawn[i], along, out,
+					door["from"], door["to"])
 	# Roofs at the very same height would flicker too.
 	points = drawn
 	top += 0.04 * level
@@ -264,6 +284,62 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 		if walled and area > 150.0:
 			_add_roof_plant(points, box, top - PARAPET_DEPTH, area, pick)
 	count += 1
+
+
+## The longest wall that faces a street, and a place on it for the front door:
+## {"index", "from", "to"} (metres along that wall), or {} if there is no good place.
+func _plan_door(points: PackedVector2Array) -> Dictionary:
+	var middle := Vector2.ZERO
+	for point in points:
+		middle += point / float(points.size())
+	var nearest := 60.0
+	var toward := Vector2.ZERO
+	for street in _streets:
+		var spot := Geometry2D.get_closest_point_to_segment(middle, street[0], street[1])
+		if spot.distance_to(middle) < nearest:
+			nearest = spot.distance_to(middle)
+			toward = spot - middle
+	if toward == Vector2.ZERO:
+		return {}
+	toward = toward.normalized()
+	var best := {}
+	var best_length := 3.4
+	for i in points.size():
+		var a := points[i]
+		var b := points[(i + 1) % points.size()]
+		var length := a.distance_to(b)
+		if length <= best_length:
+			continue
+		var along := (b - a) / length
+		if Vector2(along.y, -along.x).dot(toward) < 0.5 or not _passages(a, b).is_empty():
+			continue
+		best_length = length
+		# Not always in the middle, so that rows of houses do not all look the same.
+		var centre := length * (0.5 if (hash(i) + points.size()) % 2 == 0 or length < 6.0 else 0.35)
+		best = {"index": i, "from": centre - DOOR_WIDE * 0.5, "to": centre + DOOR_WIDE * 0.5}
+	return best
+
+
+## Remembers a door that can be walked through.
+func add_entrance(outline: PackedVector2Array, box: Dictionary, floor_y: float, top: float,
+		pick: int, a: Vector2, along: Vector2, out: Vector2, from: float, to: float) -> void:
+	entrances.append({"outline": outline, "box": box, "floor": floor_y, "top": top,
+		"pick": pick, "a": a, "along": along, "out": out, "from": from, "to": to})
+
+
+## White frame strips round a doorway cut in a wall.
+func _door_frame(a: Vector2, along: Vector2, out: Vector2, from: float, to: float,
+		floor_y: float) -> void:
+	var normal := Vector3(out.x, 0.0, out.y)
+	var color := Color(0.92, 0.92, 0.90, 0.15)
+	for part in [[from - 0.09, from, 0.0, DOOR_HIGH + 0.09], [to, to + 0.09, 0.0, DOOR_HIGH + 0.09],
+			[from - 0.09, to + 0.09, DOOR_HIGH, DOOR_HIGH + 0.09]]:
+		var corners := []
+		for corner in [[part[0], part[2]], [part[1], part[2]], [part[1], part[3]], [part[0], part[3]]]:
+			var flat := a + along * float(corner[0]) + out * 0.02
+			corners.append(Vector3(flat.x, floor_y + float(corner[1]), flat.y))
+		for index in [0, 1, 2, 0, 2, 3]:
+			_vertex(corners[index], normal, color, Vector2.ZERO, Vector2.ZERO)
 
 
 ## How far out this building must stand so that none of its walls lies in the same
@@ -506,11 +582,13 @@ func _passages(a: Vector2, b: Vector2) -> Array:
 	return merged
 
 
+## "door" is [from, to] in metres along the wall for a doorway to leave open. Returns true
+## if that doorway was cut (it is not where a road passes through).
 func _add_wall(a: Vector2, b: Vector2, base: float, floor_y: float, top: float,
-		color: Color, can_hit: bool) -> void:
+		color: Color, can_hit: bool, door: Array = []) -> bool:
 	var length := a.distance_to(b)
 	if length < 0.01:
-		return
+		return false
 	var along := (b - a) / length
 	var normal := Vector3(along.y, 0.0, -along.x)
 	# Whole windows only, centred along the wall.
@@ -519,11 +597,23 @@ func _add_wall(a: Vector2, b: Vector2, base: float, floor_y: float, top: float,
 	var size := Vector2(usable, top - floor_y)
 	var panels: Array = []  # [from, to, bottom]
 	var done := 0.0
-	var over := floor_y + PASSAGE_HEIGHT
+	var spans: Array = []  # [from, to, height of the opening]
 	for span in (_passages(a, b) if can_hit else []):
+		spans.append([span[0], span[1], PASSAGE_HEIGHT])
+	var door_cut := false
+	if can_hit and door.size() == 2:
+		door_cut = true
+		for span in spans:
+			if float(door[0]) < float(span[1]) + 0.3 and float(door[1]) > float(span[0]) - 0.3:
+				door_cut = false
+		if door_cut:
+			spans.append([door[0], door[1], DOOR_HIGH])
+			spans.sort_custom(func(first: Array, second: Array) -> bool: return first[0] < second[0])
+	for span in spans:
 		if span[0] - done > 0.05:
 			panels.append([done, span[0], base])
 		# The wall carries on over the opening, if the building is tall enough.
+		var over: float = floor_y + float(span[2])
 		if top - over > 0.3:
 			panels.append([span[0], span[1], maxf(over, base)])
 		done = span[1]
@@ -543,6 +633,7 @@ func _add_wall(a: Vector2, b: Vector2, base: float, floor_y: float, top: float,
 			_vertex(corners[index], normal, color, coords[index], size)
 			if can_hit:
 				solid.append(corners[index])
+	return door_cut
 
 
 ## A hip or gable roof: each edge of the eaves rises to a central ridge.

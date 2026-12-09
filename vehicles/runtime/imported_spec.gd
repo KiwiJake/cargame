@@ -6,7 +6,9 @@ const NUMBERS: Array[String] = [
 	"mass", "wheel_radius", "half_track", "front_axle_z", "rear_axle_z", "mount_height",
 	"suspension_rest", "spring", "damper_compress", "damper_extend", "anti_roll",
 	"bump_stop", "power", "max_drive_force", "front_drive_share", "reverse_force",
-	"brake_force", "front_brake_share", "drag", "steer_grip_accel",
+	"brake_force", "front_brake_share", "drag", "steer_grip_accel", "peak_slip", "peak_slip_ratio",
+	"grip_front", "grip_rear", "slide_front", "slide_rear", "wheel_inertia", "diff_power",
+	"diff_preload", "handbrake_torque", "self_align", "steer_in_rate", "steer_out_rate",
 ]
 
 ## Steering wheel turn for each radian the road wheels turn.

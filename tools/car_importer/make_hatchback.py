@@ -62,7 +62,7 @@ for _name, _value in (("RADIUS", RADIUS), ("FRONT_Z", FRONT_Z), ("REAR_Z", REAR_
 if "glass_tint" not in base.MATERIALS:
     base.MATERIALS.append("glass_tint")
     base.M["glass_tint"] = len(base.MATERIALS) - 1
-HANDLING = {"steer_grip_accel": 7.0, "max_drive_force": 5200.0}
+HANDLING = {"steer_grip_accel": 7.0, "max_drive_force": 5200.0, "front_brake_share": 0.72}
 
 
 def stations():

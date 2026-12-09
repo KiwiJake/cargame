@@ -25,7 +25,7 @@ const SPELL_SHORTEST := 100.0
 const SPELL_LONGEST := 300.0
 
 ## The state of the sky changed. Keys: daylight (1 by day, 0 at night), night, wet (0 to 1),
-## rain (0 to 1), light_direction, headlights (0 to 1), summer, autumn, winter, spring
+## rain (0 to 1), wind (0 calm to 1 storm), wind_direction (on the ground, the way the clouds move), light_direction, headlights (0 to 1), summer, autumn, winter, spring
 ## (how much each season shows) and frost (0 to 1).
 signal sky_changed(state: Dictionary)
 
@@ -151,6 +151,7 @@ func _process(delta: float) -> void:
 	var fog_before := _fog
 	var rain_before := _rain_now
 	var wet_before := _wet
+	var wind_before := _wind
 	_cover = move_toward(_cover, cover_target, delta / 20.0)
 	_clouds = move_toward(_clouds, Climate.CLOUDS[weather], delta / 25.0)
 	_fog = move_toward(_fog, Climate.FOGGINESS[weather], delta / 25.0)
@@ -159,7 +160,7 @@ func _process(delta: float) -> void:
 	_wet = move_toward(_wet, 1.0 if _rain_now > 0.3 else 0.0,
 		delta / (20.0 if _rain_now > 0.3 else 150.0))
 	if _cover != cover_before or _rain_now != rain_before or _wet != wet_before \
-			or _clouds != clouds_before or _fog != fog_before:
+			or _clouds != clouds_before or _fog != fog_before or _wind != wind_before:
 		_changed = true
 	_timer -= delta
 	if _changed and _timer <= 0.0:
@@ -173,7 +174,8 @@ func state() -> Dictionary:
 	var share := Climate.weights(year_day)
 	return {"summer": share[0], "autumn": share[1], "winter": share[2], "spring": share[3],
 		"frost": _frost, "daylight": _daylight, "night": 1.0 - _daylight, "wet": _wet, "rain": _rain_now,
-		"light_direction": _light_direction,
+		"light_direction": _light_direction, "wind": _wind,
+		"wind_direction": Vector2(1.0, 0.35).normalized(),
 		"headlights": clampf((0.55 - _daylight) * 2.5 + 0.25 * _cover + 0.2 * _rain_now, 0.0, 1.0)}
 
 

@@ -1,4 +1,4 @@
-NZDriving lag report, started 2026-12-09 12:27:09
+NZDriving lag report, started 2026-12-10 11:36:53
 Godot 4.7.2-stable (official), run from the editor: true
 renderer forward_plus, driver vulkan
 graphics card NVIDIA GeForce RTX 2070 SUPER, API 1.4.357
@@ -6,59 +6,181 @@ graphics driver NVIDIA, 32.0.16.2147
 processor AMD Ryzen 7 7800X3D 8-Core Processor
 screen 60 Hz, vsync mode 1, window (2560, 1369)
 ----- times are seconds since the start. The first few seconds are loading.
-[    1.51] !!!!! NOT RESPONDING: no new frame for 1.5 s, stopped in: starting
-[    5.02] !!!!! still not responding after 5 s, stopped in: starting
-[    8.74] SLOW 8737 ms | game scripts: physics 2.5 ms (8 steps), frame 0.0 ms | drawing: cpu 0.0, setup 0.0, graphics card 0.0 ms | new shaders: mesh 18 | map building 0.0 ms | 0 km/h, 4 map cells, preparing a cell | mirrors on: true; map cell added (1565, -5207); map cell added (1566, -5207); map cell added (1565, -5208); map cell added (1566, -5208) | timed: world re-centred 0.0 ms; map section added 1.2 ms; buildings picture 6.0 ms; medians and road signs 27.1 ms; ground picture 1.0 ms; map section added 1.4 ms; buildings picture 11.9 ms; medians and road signs 36.5 ms; roads 3.2 ms; roads 4.4 ms; trees 6.4 ms; trees 5.3 ms; medians and road signs 3.4 ms
-[    8.74] summary: 0 FPS, worst frame 8737 ms, 1 slow | 0 km/h, 4 map cells, preparing a cell | video memory 0 MB, draw calls 0
-[    8.77] responding again
-[   10.27] !!!!! NOT RESPONDING: no new frame for 1.5 s, stopped in: drawing (graphics driver)
-[   10.69] SLOW 1948 ms | game scripts: physics 10.4 ms (8 steps), frame 24.3 ms | drawing: cpu 0.0, setup 0.9, graphics card 0.0 ms | new shaders: surface 119, draw 44, canvas 5 | map building 0.0 ms | 0 km/h, 4 map cells, preparing a cell | no events | timed: download checks 6.3 ms; distant hills updated 8.7 ms
-[   10.74] SLOW 39 ms | game scripts: physics 1.0 ms (4 steps), frame 0.8 ms | drawing: cpu 0.9, setup 0.1, graphics card 28.7 ms | new shaders: none | map building 0.0 ms | 0 km/h, 4 map cells, preparing a cell | no events | timed: nothing
-[   10.78] responding again
-[   10.78] SLOW 39 ms | game scripts: physics 0.9 ms (5 steps), frame 1.7 ms | drawing: cpu 0.6, setup 0.1, graphics card 30.2 ms | new shaders: none | map building 0.0 ms | 0 km/h, 4 map cells, preparing a cell | no events | timed: nothing
-[   10.82] SLOW 38 ms | game scripts: physics 0.9 ms (5 steps), frame 1.1 ms | drawing: cpu 0.6, setup 0.1, graphics card 29.3 ms | new shaders: none | map building 0.0 ms | 0 km/h, 4 map cells, preparing a cell | no events | timed: nothing
-[   10.86] SLOW 37 ms | game scripts: physics 0.8 ms (4 steps), frame 1.7 ms | drawing: cpu 0.5, setup 0.1, graphics card 26.8 ms | new shaders: none | map building 0.0 ms | 0 km/h, 4 map cells, preparing a cell | no events | timed: nothing
-[   13.54]      map cell added (1565, -5206) | timed: map section added 1.1 ms
-[   13.59] SLOW 32 ms | game scripts: physics 20.0 ms (2 steps), frame 0.9 ms | drawing: cpu 0.4, setup 0.1, graphics card 5.9 ms | new shaders: none | map building 19.6 ms | 0 km/h, 5 map cells, preparing a cell | no events | timed: buildings picture 16.0 ms
-[   13.71] SLOW 57 ms | game scripts: physics 45.5 ms (2 steps), frame 0.7 ms | drawing: cpu 0.5, setup 0.1, graphics card 5.9 ms | new shaders: none | map building 44.9 ms | 0 km/h, 5 map cells, preparing a cell | no events | timed: medians and road signs 42.1 ms
-[   13.74] summary: 36 FPS, worst frame 1948 ms, 7 slow | 0 km/h, 5 map cells, preparing a cell | video memory 832 MB, draw calls 892
-[   18.74] summary: 60 FPS, worst frame 20 ms, 0 slow | 0 km/h, 5 map cells, preparing a cell | video memory 838 MB, draw calls 801
-[   19.33]      map cell added (1566, -5206) | timed: map section added 1.2 ms
-[   19.37] SLOW 29 ms | game scripts: physics 17.4 ms (2 steps), frame 1.0 ms | drawing: cpu 0.4, setup 0.1, graphics card 6.1 ms | new shaders: none | map building 17.0 ms | 0 km/h, 6 map cells, preparing a cell | no events | timed: buildings picture 13.4 ms
-[   19.52] SLOW 50 ms | game scripts: physics 41.5 ms (2 steps), frame 1.0 ms | drawing: cpu 0.7, setup 0.5, graphics card 6.1 ms | new shaders: none | map building 40.9 ms | 0 km/h, 6 map cells, preparing a cell | no events | timed: medians and road signs 40.9 ms
-[   19.68]      map cell added (1564, -5207)
-[   19.96]      map cell added (1564, -5208)
-[   21.50]      map cell added (1567, -5207)
-[   21.70]      map cell added (1567, -5208)
-[   21.85]      map cell added (1565, -5209)
-[   22.22]      map cell added (1566, -5209)
-[   23.48]      map cell added (1564, -5206)
-[   23.75] summary: 60 FPS, worst frame 50 ms, 2 slow | 0 km/h, 13 map cells, preparing a cell | video memory 902 MB, draw calls 1120
-[   28.27]      map cell added (1567, -5206) | timed: map section added 1.1 ms
-[   28.46] SLOW 52 ms | game scripts: physics 40.9 ms (2 steps), frame 0.5 ms | drawing: cpu 0.8, setup 0.5, graphics card 6.9 ms | new shaders: none | map building 40.4 ms | 0 km/h, 15 map cells, preparing a cell | map cell added (1564, -5209) | timed: medians and road signs 39.5 ms
-[   28.75] summary: 60 FPS, worst frame 52 ms, 1 slow | 0 km/h, 15 map cells, preparing a cell | video memory 935 MB, draw calls 1432
-[   29.57]      map cell added (1567, -5209)
-[   33.28]      map cell added (1565, -5205)
-[   33.42] SLOW 131 ms | game scripts: physics 119.8 ms (2 steps), frame 1.2 ms | drawing: cpu 0.8, setup 0.1, graphics card 7.1 ms | new shaders: none | map building 119.0 ms | 0 km/h, 17 map cells, preparing a cell | no events | timed: buildings picture 115.1 ms
-[   33.50] SLOW 28 ms | game scripts: physics 22.4 ms (2 steps), frame 0.6 ms | drawing: cpu 0.8, setup 0.4, graphics card 7.7 ms | new shaders: none | map building 22.0 ms | 0 km/h, 17 map cells, preparing a cell | no events | timed: medians and road signs 22.0 ms
-[   33.76] summary: 59 FPS, worst frame 131 ms, 2 slow | 0 km/h, 17 map cells, preparing a cell | video memory 1074 MB, draw calls 1501
-[   38.76] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 17 map cells, preparing a cell | video memory 1074 MB, draw calls 1504
-[   39.43]      map cell added (1566, -5205) | timed: map section added 1.1 ms
-[   39.56] SLOW 106 ms | game scripts: physics 95.2 ms (2 steps), frame 0.5 ms | drawing: cpu 1.1, setup 0.1, graphics card 7.9 ms | new shaders: none | map building 94.5 ms | 0 km/h, 18 map cells, preparing a cell | no events | timed: buildings picture 90.6 ms
-[   39.70] SLOW 49 ms | game scripts: physics 38.8 ms (2 steps), frame 0.4 ms | drawing: cpu 1.5, setup 0.7, graphics card 8.5 ms | new shaders: none | map building 38.2 ms | 0 km/h, 19 map cells, preparing a cell | map cell added (1563, -5207) | timed: medians and road signs 37.3 ms
-[   39.85] the game window lost focus
-[   40.08]      map cell added (1563, -5208)
-[   43.76] summary: 59 FPS, worst frame 106 ms, 2 slow | 0 km/h, 20 map cells | video memory 1158 MB, draw calls 1639
-[   44.82] the game window has focus
-[   44.83] SLOW 30 ms | game scripts: physics 0.6 ms (2 steps), frame 0.5 ms | drawing: cpu 0.9, setup 0.1, graphics card 8.8 ms | new shaders: none | map building 0.0 ms | 0 km/h, 20 map cells | no events | timed: nothing
-[   48.77] summary: 60 FPS, worst frame 30 ms, 1 slow | 0 km/h, 20 map cells | video memory 1158 MB, draw calls 1575
-[   52.12] Esc pressed
-[   52.13] SLOW 28 ms | game scripts: physics 0.0 ms (2 steps), frame 0.7 ms | drawing: cpu 1.0, setup 0.1, graphics card 8.8 ms | new shaders: none | map building 0.0 ms | 0 km/h, 20 map cells | paused: true | timed: nothing
-[   52.72] the game window lost focus
-[   53.01] the game window has focus
-[   53.07] the game window lost focus
-[   53.77] summary: 60 FPS, worst frame 28 ms, 1 slow | 0 km/h, 20 map cells | video memory 1158 MB, draw calls 1437
-[   56.32] the game window has focus
-[   56.33] the game window lost focus
-[   56.37] the game window has focus
-[   57.87] game closed normally
+[    1.50] !!!!! NOT RESPONDING: no new frame for 1.5 s, stopped in: starting
+[    5.01] !!!!! still not responding after 5 s, stopped in: starting
+[   15.03] !!!!! still not responding after 15 s, stopped in: starting
+[   25.29] SLOW 25285 ms | game scripts: physics 4.4 ms (8 steps), frame 0.0 ms | drawing: cpu 0.0, setup 0.0, graphics card 0.0 ms | new shaders: mesh 18 | map building 0.0 ms | 0 km/h, 6 map cells, preparing a cell | mirrors on: true; map cell added (1565, -5205); map cell added (1566, -5205); map cell added (1565, -5206); map cell added (1566, -5206); map cell added (1565, -5204); map cell added (1566, -5204) | timed: world re-centred 0.0 ms; map section added 1.3 ms; buildings picture 119.1 ms; medians and road signs 22.3 ms; map section added 2.0 ms; buildings picture 94.8 ms; fences 3.5 ms; parked cars and street furniture 3.6 ms; medians and road signs 49.4 ms; roads 4.6 ms; map section added 1.8 ms; buildings picture 17.6 ms; medians and road signs 40.5 ms; roads 5.4 ms; ground picture 1.2 ms; map section added 2.8 ms; buildings picture 38.6 ms; fences 3.4 ms; parked cars and street furniture 4.3 ms; medians and road signs 39.1 ms; roads 3.9 ms; roads 4.6 ms; medians and road signs 3.5 ms; map section added 1.1 ms; buildings picture 4.2 ms; medians and road signs 17.6 ms; roads 3.1 ms
+[   25.29] summary: 0 FPS, worst frame 25285 ms, 1 slow | 0 km/h, 6 map cells, preparing a cell | video memory 0 MB, draw calls 0
+[   25.31] responding again
+[   26.81] !!!!! NOT RESPONDING: no new frame for 1.5 s, stopped in: drawing (graphics driver)
+[   27.30] SLOW 2018 ms | game scripts: physics 30.2 ms (8 steps), frame 19.0 ms | drawing: cpu 0.0, setup 0.4, graphics card 0.0 ms | new shaders: surface 133, draw 47, canvas 5 | map building 24.5 ms | 0 km/h, 7 map cells, preparing a cell | map cell added (1564, -5205) | timed: download checks 5.2 ms; ground picture 24.2 ms; map section added 24.5 ms; distant hills updated 2.1 ms
+[   27.31] responding again
+[   27.41] SLOW 104 ms | game scripts: physics 7.9 ms (8 steps), frame 11.2 ms | drawing: cpu 1859.0, setup 0.2, graphics card 40.3 ms | new shaders: surface 6, draw 4 | map building 4.5 ms | 0 km/h, 7 map cells, preparing a cell | no events | timed: nothing
+[   27.47] SLOW 65 ms | game scripts: physics 5.9 ms (8 steps), frame 3.1 ms | drawing: cpu 1.2, setup 0.1, graphics card 43.8 ms | new shaders: none | map building 4.0 ms | 0 km/h, 7 map cells, preparing a cell | no events | timed: nothing
+[   27.54] SLOW 65 ms | game scripts: physics 5.8 ms (7 steps), frame 2.3 ms | drawing: cpu 1.0, setup 0.1, graphics card 41.8 ms | new shaders: none | map building 4.3 ms | 0 km/h, 7 map cells, preparing a cell | no events | timed: nothing
+[   27.57] SLOW 30 ms | game scripts: physics 6.8 ms (4 steps), frame 3.3 ms | drawing: cpu 0.9, setup 0.1, graphics card 9.3 ms | new shaders: none | map building 4.2 ms | 0 km/h, 7 map cells, preparing a cell | no events | timed: nothing
+[   28.62]      map cell added (1564, -5206)
+[   28.75] SLOW 34 ms | game scripts: physics 5.3 ms (4 steps), frame 0.1 ms | drawing: cpu 0.7, setup 0.1, graphics card 7.9 ms | new shaders: none | map building 4.5 ms | 0 km/h, 8 map cells, preparing a cell | no events | timed: nothing
+[   28.92]      map cell added (1564, -5204)
+[   30.30] summary: 34 FPS, worst frame 2018 ms, 6 slow | 0 km/h, 9 map cells, preparing a cell | video memory 1073 MB, draw calls 1751
+[   33.40]      map cell added (1567, -5205) | timed: map section added 1.8 ms
+[   33.58] SLOW 45 ms | game scripts: physics 34.0 ms (2 steps), frame 0.8 ms | drawing: cpu 1.2, setup 0.4, graphics card 8.2 ms | new shaders: none | map building 33.1 ms | 0 km/h, 10 map cells, preparing a cell | no events | timed: medians and road signs 33.1 ms
+[   35.30] summary: 60 FPS, worst frame 45 ms, 1 slow | 0 km/h, 10 map cells, preparing a cell | video memory 1102 MB, draw calls 968
+[   38.44]      map cell added (1567, -5206) | timed: map section added 1.6 ms
+[   38.62] SLOW 50 ms | game scripts: physics 39.9 ms (2 steps), frame 0.8 ms | drawing: cpu 0.9, setup 0.5, graphics card 8.2 ms | new shaders: none | map building 39.2 ms | 0 km/h, 11 map cells, preparing a cell | no events | timed: medians and road signs 39.2 ms
+[   40.30] summary: 60 FPS, worst frame 50 ms, 1 slow | 0 km/h, 11 map cells, preparing a cell | video memory 1135 MB, draw calls 359
+[   40.96]      map cell added (1567, -5204) | timed: map section added 1.3 ms
+[   41.09] SLOW 34 ms | game scripts: physics 23.2 ms (2 steps), frame 0.6 ms | drawing: cpu 1.3, setup 0.3, graphics card 6.7 ms | new shaders: none | map building 22.6 ms | 0 km/h, 12 map cells, preparing a cell | no events | timed: medians and road signs 22.6 ms
+[   43.72]      map cell added (1565, -5207) | timed: map section added 1.2 ms
+[   43.86] SLOW 39 ms | game scripts: physics 27.6 ms (2 steps), frame 0.6 ms | drawing: cpu 2.0, setup 0.0, graphics card 6.2 ms | new shaders: none | map building 26.8 ms | 0 km/h, 13 map cells, preparing a cell | no events | timed: medians and road signs 23.8 ms
+[   45.31] summary: 60 FPS, worst frame 39 ms, 2 slow | 0 km/h, 13 map cells, preparing a cell | video memory 1174 MB, draw calls 1246
+[   48.63]      map cell added (1566, -5207) | timed: map section added 1.6 ms
+[   48.82] SLOW 56 ms | game scripts: physics 43.4 ms (2 steps), frame 0.8 ms | drawing: cpu 1.5, setup 0.0, graphics card 7.9 ms | new shaders: none | map building 42.7 ms | 0 km/h, 14 map cells, preparing a cell | no events | timed: medians and road signs 39.3 ms
+[   48.95]      map cell added (1565, -5203)
+[   49.45]      map cell added (1566, -5203)
+[   49.80]      map cell added (1564, -5207)
+[   50.00]      map cell added (1564, -5203)
+[   50.31] summary: 60 FPS, worst frame 56 ms, 1 slow | 0 km/h, 18 map cells, preparing a cell | video memory 1214 MB, draw calls 2137
+[   51.60]      map cell added (1567, -5207) | timed: map section added 1.1 ms
+[   51.70] SLOW 32 ms | game scripts: physics 20.1 ms (2 steps), frame 0.8 ms | drawing: cpu 1.0, setup 0.2, graphics card 8.5 ms | new shaders: none | map building 19.4 ms | 0 km/h, 19 map cells, preparing a cell | no events | timed: medians and road signs 15.4 ms
+[   51.90]      map cell added (1563, -5205)
+[   53.37]      map cell added (1567, -5203)
+[   53.45] SLOW 30 ms | game scripts: physics 18.8 ms (2 steps), frame 0.8 ms | drawing: cpu 1.0, setup 0.2, graphics card 8.1 ms | new shaders: none | map building 18.0 ms | 0 km/h, 21 map cells, preparing a cell | no events | timed: medians and road signs 14.2 ms
+[   53.56]      map cell added (1563, -5206)
+[   53.81]      map cell added (1563, -5204) | timed: map section added 1.0 ms
+[   55.32] summary: 60 FPS, worst frame 32 ms, 2 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1689
+[   60.32] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1329
+[   65.33] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1349
+[   70.33] summary: 60 FPS, worst frame 20 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 2168
+[   75.34] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 2178
+[   78.96] Esc pressed
+[   78.97] SLOW 32 ms | game scripts: physics 0.0 ms (4 steps), frame 0.6 ms | drawing: cpu 1.1, setup 0.0, graphics card 9.0 ms | new shaders: none | map building 0.0 ms | 0 km/h, 23 map cells | paused: true | timed: nothing
+[   80.07] the game window lost focus
+[   80.34] summary: 60 FPS, worst frame 32 ms, 1 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[   85.34] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[   90.35] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[   95.35] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  100.35] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  105.36] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  110.36] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  115.37] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  120.37] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  125.38] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  130.38] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  135.39] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  140.39] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  145.39] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  150.40] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  155.40] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  160.41] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  165.41] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  170.42] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  175.42] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  180.42] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  185.43] summary: 60 FPS, worst frame 17 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  188.95] the game window has focus
+[  190.43] summary: 60 FPS, worst frame 26 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1725
+[  192.19] Esc pressed
+[  192.19]      paused: false
+[  195.44] summary: 60 FPS, worst frame 23 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 2013
+[  200.44] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1914
+[  202.77] SLOW 55 ms | game scripts: physics 2.1 ms (6 steps), frame 0.8 ms | drawing: cpu 0.8, setup 0.1, graphics card 7.7 ms | new shaders: none | map building 0.0 ms | 0 km/h, 23 map cells | car number: 2913128679492 | timed: nothing
+[  205.45] summary: 60 FPS, worst frame 55 ms, 1 slow | 38 km/h, 23 map cells | video memory 1243 MB, draw calls 1968
+[  210.45] summary: 60 FPS, worst frame 18 ms, 0 slow | 38 km/h, 23 map cells | video memory 1243 MB, draw calls 1855
+[  215.46] summary: 60 FPS, worst frame 19 ms, 0 slow | 60 km/h, 23 map cells | video memory 1243 MB, draw calls 1769
+[  220.46] summary: 60 FPS, worst frame 18 ms, 0 slow | 61 km/h, 23 map cells | video memory 1243 MB, draw calls 1783
+[  225.47] summary: 60 FPS, worst frame 18 ms, 0 slow | 13 km/h, 23 map cells | video memory 1243 MB, draw calls 2004
+[  230.47] summary: 60 FPS, worst frame 18 ms, 0 slow | 6 km/h, 23 map cells | video memory 1243 MB, draw calls 2030
+[  235.48] summary: 60 FPS, worst frame 18 ms, 0 slow | 18 km/h, 23 map cells | video memory 1243 MB, draw calls 1925
+[  240.48] summary: 60 FPS, worst frame 19 ms, 0 slow | 49 km/h, 23 map cells | video memory 1243 MB, draw calls 2069
+[  245.48] summary: 60 FPS, worst frame 20 ms, 0 slow | 49 km/h, 23 map cells | video memory 1243 MB, draw calls 1831
+[  250.49] summary: 60 FPS, worst frame 19 ms, 0 slow | 55 km/h, 23 map cells | video memory 1243 MB, draw calls 1931
+[  255.49] summary: 60 FPS, worst frame 19 ms, 0 slow | 39 km/h, 23 map cells | video memory 1243 MB, draw calls 1899
+[  260.50] summary: 60 FPS, worst frame 19 ms, 0 slow | 20 km/h, 23 map cells | video memory 1243 MB, draw calls 1841
+[  265.50] summary: 60 FPS, worst frame 19 ms, 0 slow | 28 km/h, 23 map cells | video memory 1243 MB, draw calls 1863
+[  270.51] summary: 60 FPS, worst frame 19 ms, 0 slow | 57 km/h, 23 map cells | video memory 1243 MB, draw calls 1837
+[  275.51] summary: 60 FPS, worst frame 19 ms, 0 slow | 63 km/h, 23 map cells | video memory 1243 MB, draw calls 1806
+[  280.51] summary: 60 FPS, worst frame 19 ms, 0 slow | 61 km/h, 23 map cells | video memory 1243 MB, draw calls 1941
+[  285.52] summary: 60 FPS, worst frame 21 ms, 0 slow | 61 km/h, 23 map cells | video memory 1243 MB, draw calls 2072
+[  290.52] summary: 60 FPS, worst frame 19 ms, 0 slow | 6 km/h, 23 map cells | video memory 1243 MB, draw calls 1762
+[  295.53] summary: 60 FPS, worst frame 18 ms, 0 slow | 15 km/h, 23 map cells | video memory 1243 MB, draw calls 1750
+[  300.53] summary: 60 FPS, worst frame 18 ms, 0 slow | 29 km/h, 23 map cells | video memory 1243 MB, draw calls 2296
+[  303.07] Esc pressed
+[  303.08] SLOW 29 ms | game scripts: physics 0.0 ms (4 steps), frame 0.6 ms | drawing: cpu 1.2, setup 0.1, graphics card 10.1 ms | new shaders: none | map building 0.0 ms | 51 km/h, 23 map cells | paused: true | timed: nothing
+[  305.54] summary: 60 FPS, worst frame 29 ms, 1 slow | 51 km/h, 23 map cells | video memory 1243 MB, draw calls 1950
+[  310.54] summary: 60 FPS, worst frame 18 ms, 0 slow | 51 km/h, 23 map cells | video memory 1243 MB, draw calls 1950
+[  315.54] summary: 60 FPS, worst frame 17 ms, 0 slow | 51 km/h, 23 map cells | video memory 1243 MB, draw calls 1950
+[  317.75] Esc pressed
+[  317.75]      paused: false
+[  320.55] summary: 60 FPS, worst frame 21 ms, 0 slow | 55 km/h, 23 map cells | video memory 1243 MB, draw calls 2458
+[  323.10] Esc pressed
+[  323.12] SLOW 28 ms | game scripts: physics 0.0 ms (4 steps), frame 0.2 ms | drawing: cpu 1.3, setup 0.1, graphics card 10.3 ms | new shaders: none | map building 0.0 ms | 40 km/h, 23 map cells | paused: true | timed: nothing
+[  325.55] summary: 60 FPS, worst frame 28 ms, 1 slow | 40 km/h, 23 map cells | video memory 1243 MB, draw calls 1812
+[  330.56] summary: 60 FPS, worst frame 17 ms, 0 slow | 40 km/h, 23 map cells | video memory 1243 MB, draw calls 1812
+[  335.56] summary: 60 FPS, worst frame 17 ms, 0 slow | 40 km/h, 23 map cells | video memory 1243 MB, draw calls 1812
+[  336.80] Esc pressed
+[  336.80]      paused: false
+[  340.57] summary: 60 FPS, worst frame 21 ms, 0 slow | 47 km/h, 23 map cells | video memory 1243 MB, draw calls 1810
+[  345.57] summary: 60 FPS, worst frame 18 ms, 0 slow | 52 km/h, 23 map cells | video memory 1243 MB, draw calls 1977
+[  350.58] summary: 60 FPS, worst frame 18 ms, 0 slow | 47 km/h, 23 map cells | video memory 1243 MB, draw calls 1864
+[  355.58] summary: 60 FPS, worst frame 18 ms, 0 slow | 42 km/h, 23 map cells | video memory 1243 MB, draw calls 1793
+[  358.85] Esc pressed
+[  358.86] SLOW 28 ms | game scripts: physics 0.0 ms (4 steps), frame 0.7 ms | drawing: cpu 0.8, setup 0.1, graphics card 7.8 ms | new shaders: none | map building 0.0 ms | 29 km/h, 23 map cells | paused: true | timed: nothing
+[  360.46] the game window lost focus
+[  360.58] summary: 60 FPS, worst frame 28 ms, 1 slow | 29 km/h, 23 map cells | video memory 1243 MB, draw calls 1613
+[  365.58] summary: 60 FPS, worst frame 20 ms, 0 slow | 29 km/h, 23 map cells | video memory 1243 MB, draw calls 1613
+[  370.59] summary: 60 FPS, worst frame 20 ms, 0 slow | 29 km/h, 23 map cells | video memory 1243 MB, draw calls 1613
+[  371.09] the game window has focus
+[  371.10] SLOW 28 ms | game scripts: physics 0.0 ms (2 steps), frame 0.0 ms | drawing: cpu 1.0, setup 0.0, graphics card 8.5 ms | new shaders: none | map building 0.0 ms | 29 km/h, 23 map cells | no events | timed: nothing
+[  373.58] Esc pressed
+[  373.58]      paused: false
+[  375.60] summary: 60 FPS, worst frame 28 ms, 1 slow | 24 km/h, 23 map cells | video memory 1243 MB, draw calls 1846
+[  380.60] summary: 60 FPS, worst frame 18 ms, 0 slow | 10 km/h, 23 map cells | video memory 1243 MB, draw calls 1846
+[  385.61] summary: 60 FPS, worst frame 18 ms, 0 slow | 7 km/h, 23 map cells | video memory 1243 MB, draw calls 1869
+[  390.61] summary: 60 FPS, worst frame 18 ms, 0 slow | 7 km/h, 23 map cells | video memory 1243 MB, draw calls 1884
+[  395.61] summary: 60 FPS, worst frame 18 ms, 0 slow | 7 km/h, 23 map cells | video memory 1243 MB, draw calls 1892
+[  400.62] summary: 60 FPS, worst frame 18 ms, 0 slow | 7 km/h, 23 map cells | video memory 1243 MB, draw calls 1948
+[  405.62] summary: 60 FPS, worst frame 23 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1867
+[  410.63] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1867
+[  415.63] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1867
+[  420.64] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1867
+[  425.64] summary: 60 FPS, worst frame 18 ms, 0 slow | 0 km/h, 23 map cells | video memory 1243 MB, draw calls 1867
+[  430.64] summary: 60 FPS, worst frame 18 ms, 0 slow | 13 km/h, 23 map cells | video memory 1243 MB, draw calls 1950
+[  435.65] summary: 60 FPS, worst frame 18 ms, 0 slow | 14 km/h, 23 map cells | video memory 1243 MB, draw calls 1988
+[  440.66] summary: 60 FPS, worst frame 18 ms, 0 slow | 12 km/h, 23 map cells | video memory 1243 MB, draw calls 1993
+[  445.66] summary: 60 FPS, worst frame 19 ms, 0 slow | 30 km/h, 23 map cells | video memory 1243 MB, draw calls 1775
+[  450.66] summary: 60 FPS, worst frame 18 ms, 0 slow | 4 km/h, 23 map cells | video memory 1243 MB, draw calls 1923
+[  455.67] summary: 60 FPS, worst frame 18 ms, 0 slow | 13 km/h, 23 map cells | video memory 1243 MB, draw calls 2316
+[  460.67] summary: 60 FPS, worst frame 18 ms, 0 slow | 11 km/h, 23 map cells | video memory 1243 MB, draw calls 1843
+[  465.68] summary: 60 FPS, worst frame 19 ms, 0 slow | 45 km/h, 23 map cells | video memory 1243 MB, draw calls 1924
+[  470.68] summary: 60 FPS, worst frame 19 ms, 0 slow | 33 km/h, 23 map cells | video memory 1243 MB, draw calls 2030
+[  475.69] summary: 60 FPS, worst frame 21 ms, 0 slow | 36 km/h, 23 map cells | video memory 1243 MB, draw calls 1929
+[  480.69] summary: 60 FPS, worst frame 18 ms, 0 slow | 75 km/h, 23 map cells | video memory 1243 MB, draw calls 1757
+[  485.69] summary: 60 FPS, worst frame 18 ms, 0 slow | 34 km/h, 23 map cells | video memory 1243 MB, draw calls 1950
+[  490.70] summary: 60 FPS, worst frame 19 ms, 0 slow | 32 km/h, 23 map cells | video memory 1243 MB, draw calls 2321
+[  492.84]      map cell added (1568, -5205)
+[  494.88]      map cell added (1568, -5204)
+[  495.70] summary: 60 FPS, worst frame 25 ms, 0 slow | 57 km/h, 25 map cells | video memory 1252 MB, draw calls 2109
+[  500.71] summary: 60 FPS, worst frame 19 ms, 0 slow | 24 km/h, 25 map cells | video memory 1252 MB, draw calls 1797
+[  505.71] summary: 60 FPS, worst frame 19 ms, 0 slow | 16 km/h, 25 map cells | video memory 1252 MB, draw calls 2098
+[  510.72] summary: 60 FPS, worst frame 19 ms, 0 slow | 25 km/h, 25 map cells | video memory 1252 MB, draw calls 2014
+[  515.72] summary: 60 FPS, worst frame 19 ms, 0 slow | 17 km/h, 25 map cells | video memory 1252 MB, draw calls 2040
+[  520.73] summary: 60 FPS, worst frame 19 ms, 0 slow | 3 km/h, 25 map cells | video memory 1252 MB, draw calls 2118
+[  525.73] summary: 60 FPS, worst frame 19 ms, 0 slow | 52 km/h, 25 map cells | video memory 1252 MB, draw calls 2389
+[  530.65]      map cell added (1568, -5206) | timed: map section added 1.3 ms
+[  530.74] summary: 60 FPS, worst frame 21 ms, 0 slow | 73 km/h, 26 map cells | video memory 1256 MB, draw calls 2356
+[  530.80] SLOW 45 ms | game scripts: physics 33.5 ms (2 steps), frame 0.4 ms | drawing: cpu 1.4, setup 0.4, graphics card 8.8 ms | new shaders: none | map building 32.9 ms | 72 km/h, 26 map cells | no events | timed: medians and road signs 32.9 ms
+[  535.74] summary: 60 FPS, worst frame 45 ms, 1 slow | 93 km/h, 26 map cells | video memory 1277 MB, draw calls 2604
+[  540.74] summary: 60 FPS, worst frame 19 ms, 0 slow | 124 km/h, 26 map cells | video memory 1277 MB, draw calls 2545
+[  541.01]      map cell removed (1563, -5206)
+[  541.68]      map cell removed (1563, -5204)
+[  542.78]      map cell removed (1563, -5205)
+[  545.75] summary: 60 FPS, worst frame 21 ms, 0 slow | 101 km/h, 23 map cells | video memory 1273 MB, draw calls 2604
+[  547.93]      map cell added (1568, -5203)
+[  549.35]      map cell added (1568, -5207)
+[  550.75] summary: 60 FPS, worst frame 22 ms, 0 slow | 106 km/h, 25 map cells | video memory 1280 MB, draw calls 2476
+[  555.76] summary: 60 FPS, worst frame 19 ms, 0 slow | 39 km/h, 25 map cells | video memory 1280 MB, draw calls 2597
+[  559.26] Esc pressed
+[  559.27] SLOW 30 ms | game scripts: physics 0.0 ms (4 steps), frame 0.5 ms | drawing: cpu 1.1, setup 0.1, graphics card 9.8 ms | new shaders: none | map building 0.0 ms | 9 km/h, 25 map cells | paused: true | timed: nothing
+[  560.76] summary: 60 FPS, worst frame 30 ms, 1 slow | 9 km/h, 25 map cells | video memory 1280 MB, draw calls 2146
+[  562.65] game closed normally
