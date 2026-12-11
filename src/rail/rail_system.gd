@@ -18,6 +18,9 @@ const USER_SERVICES_FILE := "user://rail/services.json"
 const SIM_STEP := 0.2
 ## Trains are drawn when any part of them is this near the camera, metres.
 const SHOW_RANGE := 3000.0
+## Seconds before a train arrives that level crossing lights start to flash.
+const CROSSING_WARNING := 22.0
+const CROSSING_CHECK := 0.25
 ## Height of the rail head above the ground (ballast, sleeper, rail).
 const RAIL_TOP := Planner.BED + Planner.SLEEPER_THICK + Planner.RAIL_HEIGHT
 const LAYER_BUILDING := 4
@@ -43,6 +46,7 @@ var _views: Dictionary = {}  # train id -> Array of car bodies
 var _meshes: Dictionary = {}
 var _material: StandardMaterial3D
 var _drawn := 0
+var _crossing_timer := 0.0
 var _nearest_text := ""
 
 
@@ -180,6 +184,18 @@ func _physics_process(delta: float) -> void:
 		_accumulator -= SIM_STEP
 		steps += 1
 	_update_views()
+	_crossing_timer += delta
+	if _crossing_timer >= CROSSING_CHECK:
+		_crossing_timer = 0.0
+		_update_crossings()
+
+
+# ---------------------------------------------------------------- level crossings
+
+## Switches the lights and barrier arms of the loaded level crossings on while a train is near.
+func _update_crossings() -> void:
+	for node: Node in get_tree().get_nodes_in_group("rail_crossings"):
+		node.set_active(sim.crossing_occupied(node.index, CROSSING_WARNING))
 
 
 # ---------------------------------------------------------------- drawing trains

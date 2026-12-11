@@ -5,6 +5,7 @@ extends "res://src/roads/road_world.gd"
 const Structures = preload("res://src/structures/structure_builder.gd")
 const HouseInterior = preload("res://src/buildings/house_interior.gd")
 const LagNotes = preload("res://src/diagnostics/lag_notes.gd")
+const RailCrossing = preload("res://src/rail/rail_crossing.gd")
 const TreeMeshes = preload("res://src/vegetation/tree_meshes.gd")
 ## Trees are grouped in squares this wide, so that each group can switch between its
 ## detailed and simple look by its own distance from the camera.
@@ -867,6 +868,11 @@ func _add_rails() -> void:
 		text.rotation.y = float(board["yaw"])
 		text.visibility_range_end = 250.0
 		add_child(text)
+	# Flashing lights and barrier arms of level crossings (RailSystem switches them on).
+	for data: Dictionary in _rails.get("crossings", []):
+		var crossing := RailCrossing.new()
+		crossing.setup(data)
+		add_child(crossing)
 	var faces: PackedVector3Array = _rails["solid"]
 	for start in range(0, faces.size(), 6000):
 		_solid.append([faces.slice(start, mini(start + 6000, faces.size())), LAYER_GROUND, "ground"])

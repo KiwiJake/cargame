@@ -6,6 +6,12 @@
   sleepers, ballast, bridges, tunnels, level crossings (with crossing signs and, where
   mapped, warning lights), platforms, station name boards, mapped signals and points, and
   overhead masts where the track is tagged as electrified.
+* Level crossings that work: where OpenStreetMap says a crossing has lights
+  (`crossing:light`), the two pairs of red lamps flash in turn from about 22 seconds before a
+  moving train arrives until its end has passed. Where it says there is a barrier
+  (`crossing:barrier`), two arms come down 3 seconds after the lights start and go up again
+  when the train has passed. Crossings mapped with neither keep only their signs. There is no
+  bell yet.
 * Trains that run on that track by themselves, stop at stations, keep clear of each other and
   can be heard-free (no sound yet) and driven into by the player's car (they are solid).
 * Timetables and train types in two files you can edit: `config/rail/services.json` and

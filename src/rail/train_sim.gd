@@ -21,6 +21,8 @@ const SPAWN_CLEAR := 80.0
 const CRAWL := 0.8  # m/s: the slowest approach speed to a stop.
 ## Seconds per step when moving a train to where it would be by now (not seen by anyone).
 const CATCH_UP_STEP := 2.0
+## Metres after the end of a train before level crossing lights go out.
+const CROSSING_CLEAR := 12.0
 
 
 class Train extends RefCounted:
@@ -57,6 +59,7 @@ var _next_id := 1
 var _waiting: Array = []
 var _occupied: Dictionary = {}  # edge -> [[train id, low, high], ...]
 var _last_clock := -1.0
+var _crossing_track: Dictionary = {}  # crossing number -> [edge, distance] or [].
 var _station_names: Array = []  # [[normalised name, station index], ...]
 
 
@@ -65,6 +68,7 @@ func setup(rail_network, cars: Dictionary, types: Dictionary) -> void:
 	car_specs = cars
 	train_types = types
 	_station_names.clear()
+	_crossing_track.clear()
 	for i in network.stations.size():
 		var label := normalise(str(network.stations[i]["name"]))
 		if label != "":
@@ -267,10 +271,14 @@ func path_sample(plan: Dictionary, s: float) -> PackedFloat64Array:
 ## The track between the tail and the head of a train as [[edge, low, high, direction], ...]
 ## (direction +1 when the train runs towards the end of the edge, -1 towards its start).
 func footprint(train: Train) -> Array:
-	var plan := train.plan
+	return _span(train.plan, train.s - train.length, train.s)
+
+
+## The track between two distances along a plan, in the form of footprint().
+func _span(plan: Dictionary, from_s: float, to_s: float) -> Array:
 	var total := float(plan["total"])
-	var head := clampf(train.s, 0.0, total)
-	var tail := clampf(train.s - train.length, 0.0, total)
+	var head := clampf(to_s, 0.0, total)
+	var tail := clampf(from_s, 0.0, total)
 	var result: Array = []
 	var cum: PackedFloat64Array = plan["cum"]
 	for index in range(_piece_at(plan, tail), _piece_at(plan, head) + 1):
@@ -286,6 +294,40 @@ func footprint(train: Train) -> Array:
 		var e1 := from + way * b
 		result.append([int(piece["edge"]), minf(e0, e1), maxf(e0, e1), way])
 	return result
+
+
+## Where a level crossing lies on the track: [edge, distance along the edge], or [] when no
+## track passes within 8 m of it. Remembered after the first time.
+func crossing_track(crossing: int) -> Array:
+	if _crossing_track.has(crossing):
+		return _crossing_track[crossing]
+	var found: Array = []
+	if crossing >= 0 and crossing < network.crossings.size():
+		var spot: Dictionary = network.crossings[crossing]
+		var near: Dictionary = network.nearest(float(spot["x"]), float(spot["y"]), 8.0)
+		if not near.is_empty():
+			found = [int(near["edge"]), float(near["distance"])]
+	_crossing_track[crossing] = found
+	return found
+
+
+## True while a train is near a level crossing: from "warn_seconds" before the front of a
+## moving train reaches it until the end of the train has passed (plus a few metres). A train
+## standing in a station further away does not count.
+func crossing_occupied(crossing: int, warn_seconds: float) -> bool:
+	var track := crossing_track(crossing)
+	if track.is_empty():
+		return false
+	var edge := int(track[0])
+	var at := float(track[1])
+	for train: Train in trains:
+		var reach := 0.0
+		if train.v > 0.5:
+			reach = train.v * warn_seconds + 30.0
+		for item: Array in _span(train.plan, train.s - train.length - CROSSING_CLEAR, train.s + reach):
+			if int(item[0]) == edge and at >= float(item[1]) and at <= float(item[2]):
+				return true
+	return false
 
 
 ## Metres of free track ahead of the front of a train (INF if clear for "reach" metres).

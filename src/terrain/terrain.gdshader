@@ -145,6 +145,38 @@ void fragment() {
 	}
 	// Seasons change what is green: dry in summer, olive in autumn, dull in winter.
 	float grass = smoothstep(0.0, 0.025, ground.g - max(ground.r, ground.b) * 0.97);
+	// Pasture is never one flat green: paddock-sized patches (some lush, some dry),
+	// tufts and combed streaks close up, and a few clover and daisy flecks. All repeats
+	// divide 100 m, so moving the world back to zero is invisible. Fades with distance.
+	{
+		vec2 at_g = world_position.xz;
+		float eye = length(CAMERA_POSITION_WORLD - world_position);
+		float mid_view = 1.0 - smoothstep(40.0, 450.0, eye);
+		float paddock = texture(noise, at_g / 25.0).r * 0.6 + texture(noise, at_g / 12.5).r * 0.4;
+		float lushness = smoothstep(0.25, 0.75, paddock);
+		// Lush patches are deeper green, dry patches are paler and yellower.
+		vec3 lush_tint = vec3(0.86, 1.04, 0.80);
+		vec3 dry_tint = vec3(1.16, 1.02, 0.80);
+		ground *= mix(vec3(1.0), mix(dry_tint, lush_tint, lushness), grass * 0.85 * mid_view);
+		// Tufts: soft dark clumps, with lighter blade tips around them.
+		float clump = texture(noise, at_g / 0.5).r * 0.6 + texture(noise, at_g / 2.0).r * 0.4;
+		float clump_dark = smoothstep(0.35, 0.75, clump);
+		float tips = smoothstep(0.62, 0.85, texture(noise, at_g / 0.2).r);
+		// Blades lean one way, as if combed by the wind: long thin streaks.
+		float comb = texture(noise, at_g * vec2(1.0 / 0.125, 1.0 / 2.0)).r;
+		float comb_fine = texture(noise, at_g * vec2(1.0 / 0.05, 1.0 / 0.5)).r;
+		float streak = (comb - 0.5) * 0.30 + (comb_fine - 0.5) * 0.22;
+		float tuft_shade = 1.0 - clump_dark * 0.20 + tips * 0.12 + streak;
+		ground *= mix(1.0, tuft_shade, grass * near_ground);
+		// A few clover, buttercup and daisy flecks, only where it is grass and close up.
+		float near_flowers = 1.0 - smoothstep(3.0, 28.0, eye);
+		float seed = texture(noise, at_g / 0.4).r;
+		float where_flowers = smoothstep(0.35, 0.7, texture(noise, at_g / 12.5).r);
+		float flower = step(0.965, seed) * where_flowers * grass * near_flowers;
+		float kind = texture(noise, at_g / 0.5).r;
+		vec3 petal = kind > 0.5 ? vec3(0.95, 0.80, 0.16) : vec3(0.92, 0.92, 0.88);
+		ground = mix(ground, pow(petal, vec3(2.2)), flower * (1.0 - winter * 0.8));
+	}
 	vec3 season_tint = vec3(1.0)
 		+ summer * vec3(0.30, 0.04, -0.10)
 		+ autumn * vec3(0.18, -0.08, -0.15)

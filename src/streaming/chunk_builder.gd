@@ -332,6 +332,7 @@ func _build(data) -> Dictionary:
 		var track = rail_script.new()
 		var started_plan := Time.get_ticks_msec()
 		print("rail: cell ", cell, " building track...")
+		track.roads = ground_graph.ways
 		track.plan(rail, cell, terrain, frame, sampler)
 		print("rail: cell ", cell, " track built in ", Time.get_ticks_msec() - started_plan,
 			" ms, empty: ", track.is_empty())

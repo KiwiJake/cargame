@@ -261,6 +261,27 @@ func _test_rail() -> bool:
 	bridge_only.finish()
 	_check(Planner.ground_ways(bridge_only.network, Network.cell_of(first[0] + 2400.0, first[1])).is_empty(),
 		"rail: bridges are not levelled into the ground")
+	var crossing_cell: Vector2i = Network.cell_of(float(network.crossings[0]["x"]), float(network.crossings[0]["y"]))
+	var crossing_planner = Planner.new()
+	crossing_planner.plan(network, crossing_cell, terrain, world_frame, null)
+	var animated: Array = crossing_planner.result()["crossings"]
+	_check(animated.size() == 1 and int(animated[0]["index"]) == 0
+		and animated[0]["lamps_a"].size() == 96 and animated[0]["lamps_b"].size() == 96
+		and animated[0]["arms"].is_empty(),
+		"rail: a crossing with lights gets two groups of flashing lamps and no barrier arms")
+	# With a wide road across the track, the posts stand beside the road and not in it.
+	var spot_x := float(network.crossings[0]["x"]) - float(crossing_cell.x) * Network.CELL
+	var spot_y := float(network.crossings[0]["y"]) - float(crossing_cell.y) * Network.CELL
+	var road_planner = Planner.new()
+	road_planner.roads = [{"points": PackedVector2Array([Vector2(spot_x, spot_y - 80.0), Vector2(spot_x, spot_y + 80.0)]),
+		"width": 14.0}]
+	road_planner.plan(network, crossing_cell, terrain, world_frame, null)
+	var beside: Array = road_planner.result()["crossings"]
+	var nearest_post := 1000.0
+	for lamp: Vector3 in beside[0]["lamps_a"]:
+		nearest_post = minf(nearest_post, absf(lamp.x - spot_x))
+	_check(beside.size() == 1 and nearest_post > 7.0,
+		"rail: crossing posts stand outside the road edge (%.1f m from its middle, road half-width 7)" % nearest_post)
 	var empty_cell = Planner.new()
 	empty_cell.plan(network, Vector2i(cell.x + 40, cell.y), terrain, world_frame, null)
 	_check(empty_cell.is_empty(), "rail: a cell with no track stays empty")
@@ -340,6 +361,24 @@ func _test_rail() -> bool:
 	_check(outcome["fastest"] <= 90.0 / 3.6 + 0.01 and outcome["fastest"] > 10.0,
 		"rail: speeds stay within the train's limit (%.1f m/s)" % outcome["fastest"])
 
+	# Level crossing lights: off with no train, on as a train comes, off again once it has passed.
+	var lights = Sim.new()
+	lights.setup(network, sim.car_specs, sim.train_types)
+	lights.plan_services([{"id": "once", "name": "Once", "train": "unit", "departures": ["23:59"],
+		"stops": [{"station": "Alpha", "dwell": 0}, {"station": "Omega", "dwell": 0}]}])
+	_check(lights.crossing_track(0).size() == 2 and not lights.crossing_occupied(0, 22.0),
+		"rail: crossing lights are off when no train is near")
+	lights.spawn(lights.plans[0], 0.0)
+	var was_on := false
+	var went_off := false
+	for tick in 800:
+		lights.step(0.5, 0.0)
+		var on: bool = lights.crossing_occupied(0, 22.0)
+		if on:
+			was_on = true
+		elif was_on:
+			went_off = true
+	_check(was_on and went_off, "rail: crossing lights come on as a train approaches and go off after it passes")
 	# Trains meeting head on, on one track: they must stop short and one is taken off.
 	var opposed = Sim.new()
 	opposed.setup(network, sim.car_specs, sim.train_types)

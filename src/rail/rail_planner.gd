@@ -44,6 +44,14 @@ var colors := PackedColorArray()
 var solid := PackedVector3Array()
 ## Station name boards: { "position": Vector3, "yaw": float, "text": String }.
 var labels: Array = []
+## Level crossings that have lights or barriers, which the game animates:
+## { "index": crossing number, "lamps_a"/"lamps_b": triangles of the two flashing groups,
+##   "arms": [{ "pivot": Vector3, "direction": Vector3 }] }.
+var crossings: Array = []
+
+## Road centre lines of the cell as { "points": PackedVector2Array, "width": float }, in the
+## cell's own coordinates. Set before plan(); crossing posts are placed beside these roads.
+var roads: Array = []
 
 var _net
 var _cell := Vector2i.ZERO
@@ -74,7 +82,7 @@ func is_empty() -> bool:
 
 func result() -> Dictionary:
 	return {"vertices": vertices, "normals": normals, "colors": colors, "solid": solid,
-		"labels": labels}
+		"labels": labels, "crossings": crossings}
 
 
 ## Centre lines the terrain must be levelled along, as { "points", "width" } like road ways.
@@ -510,7 +518,9 @@ func _switches() -> void:
 		_box(spot, along, 0.25, 0.25, ground, ground + 0.55, Color(0.55, 0.45, 0.1))
 
 
-## Crossbuck signs and, where mapped, warning lights at level crossings.
+## Crossbuck signs and, where mapped, warning lights at level crossings. The posts stand just
+## off the edge of the road that crosses the track (found in "roads"), however it meets the
+## track; where no road is known they stand at fixed distances from the track.
 func _crossing_signs() -> void:
 	for index: int in _net.points_in("crossings", _cell):
 		var data: Dictionary = _net.crossings[index]
@@ -523,22 +533,105 @@ func _crossing_signs() -> void:
 		var along := Vector2(at[2], at[3])
 		var across := Vector2(-along.y, along.x)
 		var middle := Vector2(x - _cx, y - _cy)
-		for side_along: float in [-1.0, 1.0]:
+		var road := _road_at(middle, across)
+		# "beam" lies across the road, "face" lies along it (the way drivers look).
+		var beam := along
+		var face_axis := across
+		if not road.is_empty():
+			face_axis = road["direction"]
+			beam = Vector2(-face_axis.y, face_axis.x)
+		var lights := bool(data["lights"])
+		var lamps_a := PackedVector3Array()
+		var lamps_b := PackedVector3Array()
+		var arms: Array = []
+		for side_lateral: float in [-1.0, 1.0]:
 			for side_across: float in [-1.0, 1.0]:
-				var spot: Vector2 = middle + along * (4.6 * side_along) + across * (3.8 * side_across)
+				var spot: Vector2
+				var arm_length := 4.4
+				if road.is_empty():
+					spot = middle + along * (4.6 * side_lateral) + across * (3.8 * side_across)
+					arm_length = 4.6
+				else:
+					# Just off the edge of the carriageway, 3.8 m from the track.
+					arm_length = float(road["half_width"]) + 1.0
+					var base: Vector2 = Vector2(road["point"]) + beam * (side_lateral * arm_length)
+					var run: float = (side_across * 3.8 - (base - middle).dot(across)) / face_axis.dot(across)
+					spot = base + face_axis * run
 				var ground := _ground(spot)
-				_box(spot, along, 0.05, 0.05, ground, ground + 2.7, MAST)
-				var facing: Vector3 = Vector3(across.x, 0.0, across.y) * (-side_across)
+				_box(spot, beam, 0.05, 0.05, ground, ground + 2.7, MAST)
+				var facing := Vector3(face_axis.x, 0.0, face_axis.y) * (-side_across)
 				var centre := _v(spot, ground + 2.3) + facing * 0.06
-				var beam := Vector3(along.x, 0.0, along.y)
+				var beam_3d := Vector3(beam.x, 0.0, beam.y)
 				for lean: float in [1.0, -1.0]:
-					var direction: Vector3 = (beam + Vector3.UP * lean).normalized()
-					var width: Vector3 = (beam - Vector3.UP * lean).normalized() * 0.09
+					var direction: Vector3 = (beam_3d + Vector3.UP * lean).normalized()
+					var width: Vector3 = (beam_3d - Vector3.UP * lean).normalized() * 0.09
 					_quad(centre - direction * 0.65 - width, centre + direction * 0.65 - width,
 						centre + direction * 0.65 + width, centre - direction * 0.65 + width,
 						facing, Color(0.92, 0.92, 0.9), false)
-				if bool(data["lights"]):
-					_box(spot, along, 0.12, 0.35, ground + 1.2, ground + 1.8, Color(0.1, 0.1, 0.1))
+				if lights:
+					# The light housing is wide across the road and thin along it, so its
+					# faces look along the road. Two lamps on each face flash in turn.
+					_box(spot, face_axis, 0.12, 0.35, ground + 1.15, ground + 1.85, Color(0.1, 0.1, 0.1))
+					for face: float in [-1.0, 1.0]:
+						for row: float in [0.0, 1.0]:
+							for lamp_side: float in [-1.0, 1.0]:
+								var lamp_centre: Vector2 = spot + face_axis * (0.125 * face) + beam * (0.17 * lamp_side)
+								var quad := _lamp(lamp_centre, ground + 1.62 - 0.32 * row,
+									face_axis * face, beam)
+								if lamp_side > 0.0:
+									lamps_a.append_array(quad)
+								else:
+									lamps_b.append_array(quad)
+				if bool(data["barrier"]) and side_across * side_lateral > 0.0:
+					# One arm for each direction of traffic, hinged on its post and reaching
+					# to the middle of the road.
+					arms.append({"pivot": _v(spot, ground + 1.0), "length": arm_length,
+						"direction": Vector3(-beam.x * side_lateral, 0.0, -beam.y * side_lateral)})
+		if not arms.is_empty() or not lamps_a.is_empty():
+			crossings.append({"index": index, "lamps_a": lamps_a, "lamps_b": lamps_b, "arms": arms})
+
+
+## The road that crosses the track at a point: { "point", "direction", "half_width" }, or {}.
+## "direction" points the same way as "across" (the way across the track). Roads that run
+## nearly along the track are ignored.
+func _road_at(middle: Vector2, across: Vector2) -> Dictionary:
+	var best := {}
+	var best_gap := 14.0
+	for way: Dictionary in roads:
+		var points: PackedVector2Array = way["points"]
+		for i in range(1, points.size()):
+			var a := points[i - 1]
+			var b := points[i]
+			var segment := b - a
+			var length_sq := segment.length_squared()
+			if length_sq < 0.01:
+				continue
+			var closest := a + segment * clampf((middle - a).dot(segment) / length_sq, 0.0, 1.0)
+			var gap := closest.distance_to(middle)
+			if gap >= best_gap:
+				continue
+			var direction := segment / sqrt(length_sq)
+			if absf(direction.dot(across)) < 0.35:
+				continue
+			if direction.dot(across) < 0.0:
+				direction = -direction
+			best_gap = gap
+			best = {"point": closest, "direction": direction,
+				"half_width": float(way["width"]) * 0.5}
+	return best
+
+
+## One small square lamp on a housing face, as two triangles.
+func _lamp(centre: Vector2, height: float, outward: Vector2, along: Vector2) -> PackedVector3Array:
+	var out := Vector3(outward.x, 0.0, outward.y).normalized() * 0.012
+	var side := Vector3(along.x, 0.0, along.y).normalized() * 0.11
+	var middle := _v(centre, height) + out
+	var up := Vector3.UP * 0.11
+	var a := middle - side - up
+	var b := middle + side - up
+	var c := middle + side + up
+	var d := middle - side + up
+	return PackedVector3Array([a, b, c, a, c, d])
 
 
 func _platforms() -> void:
