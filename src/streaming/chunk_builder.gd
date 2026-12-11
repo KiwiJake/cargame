@@ -24,6 +24,7 @@ const FENCE_PLANNER := "res://src/fences/fence_planner.gd"
 const STREET_PLANNER := "res://src/street/street_planner.gd"
 const NATURE_PLANNER := "res://src/nature/overgrowth_planner.gd"
 const SIGNAL_PLANNER := "res://src/signals/signal_planner.gd"
+const RAIL_PLANNER := "res://src/rail/rail_planner.gd"
 
 
 ## Areas where houses are drawn in the newer style.
@@ -50,6 +51,8 @@ var path: String
 var frame
 ## ElevationTiles when hills are available, otherwise null.
 var tiles
+## The railway (RailNetwork) or null. Read only, shared with other builders.
+var rail
 ## Filled by run(). "error" is "" on success.
 var result: Dictionary = {}
 
@@ -74,7 +77,8 @@ func _build(data) -> Dictionary:
 	var inside := Rect2(0.0, 0.0, Grid.SIZE, Grid.SIZE)
 
 	var terrain = HeightGrid.new()
-	terrain.setup(Sampler.new(tiles) if tiles != null else null, _geo_of)
+	var sampler = Sampler.new(tiles) if tiles != null else null
+	terrain.setup(sampler, _geo_of)
 	var graph = Graph.new()
 	graph.build(data.roads, local)
 	# On real ground, bridges and tunnels are built separately.
@@ -93,6 +97,15 @@ func _build(data) -> Dictionary:
 			builder.crossings.append(sign_node)
 	builder.build(ground_graph)
 	terrain.add_roads(ground_graph.ways)
+	var rail_script = load(RAIL_PLANNER) if rail != null else null
+	var rail_ways: Array = []
+	if rail_script != null:
+		var started := Time.get_ticks_msec()
+		print("rail: cell ", cell, " levelling ground...")
+		rail_ways = rail_script.ground_ways(rail, cell)
+		print("rail: cell ", cell, " has ", rail_ways.size(), " ground ways")
+		terrain.add_roads(rail_ways)
+		print("rail: cell ", cell, " levelled in ", Time.get_ticks_msec() - started, " ms")
 	var channels: Array = []  # Centre lines of rivers and canals.
 	var coasts: Array = []
 	for feature in data.water:
@@ -122,6 +135,8 @@ func _build(data) -> Dictionary:
 	planter.setup(inside, terrain.height)
 	for way in graph.ways:
 		planter.keep_clear(way["points"], float(way["width"]) * 0.5 + 4.0)
+	for way in rail_ways:
+		planter.keep_clear(way["points"], 6.0)
 	for feature in data.water:
 		planter.keep_clear(_points(feature, local),
 			10.0 if feature["kind"] == "river" else 3.0)
@@ -312,7 +327,18 @@ func _build(data) -> Dictionary:
 		for key in edges.kit:
 			overgrowth[key] = edges.kit[key]
 
-	return {"error": "", "extras": extras, "overgrowth": overgrowth, "street": street_life, "fences": front_fences, "graph": graph, "signals": traffic_lights, "shops": shop_boards, "lamps": street_lamps, "tiles": road_tiles, "streets": streets,
+	var rails := {}
+	if rail_script != null:
+		var track = rail_script.new()
+		var started_plan := Time.get_ticks_msec()
+		print("rail: cell ", cell, " building track...")
+		track.plan(rail, cell, terrain, frame, sampler)
+		print("rail: cell ", cell, " track built in ", Time.get_ticks_msec() - started_plan,
+			" ms, empty: ", track.is_empty())
+		if not track.is_empty():
+			rails = track.result()
+
+	return {"error": "", "rails": rails, "extras": extras, "overgrowth": overgrowth, "street": street_life, "fences": front_fences, "graph": graph, "signals": traffic_lights, "shops": shop_boards, "lamps": street_lamps, "tiles": road_tiles, "streets": streets,
 		"signs": planned_signs, "sign_walls": sign_walls,
 		"water": _water(data, local, inside, terrain),
 		"terrain": terrain, "ground": ground,

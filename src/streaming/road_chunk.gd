@@ -49,6 +49,7 @@ var _lamps: Dictionary = {}  # Street lamps from the planner, until they are add
 var _lights: Dictionary = {}  # Traffic lights from the planner, until they are added.
 var _fences: Dictionary = {}  # Front fences from the planner, until they are added.
 var _extras: Dictionary = {}  # Medians, beacons and distance signs, until added.
+var _rails: Dictionary = {}  # Railway geometry from RailPlanner.
 var _overgrowth: Array = []  # [kind, transforms] groups of grass and leaves still to add.
 var _street_life: Dictionary = {}  # Parked cars, cafe seating and bus stops, until added.
 var _parked: Array = []  # [MultiMesh, index, CollisionShape3D or null, Vector2 position]
@@ -95,6 +96,7 @@ func setup(cell_id: Vector2i, result: Dictionary, shared_materials: Dictionary) 
 		_overgrowth.append([key[0], growth[key]])
 	_lights = result.get("signals", {})
 	_extras = result.get("extras", {})
+	_rails = result.get("rails", {})
 	_sign_walls = result.get("sign_walls", PackedVector3Array())
 	_result = result
 
@@ -122,7 +124,7 @@ func is_complete() -> bool:
 	return _ground.is_empty() and _solid.is_empty() and _result.is_empty() \
 		and _buildings.is_empty() and _trees.is_empty() and _water.is_empty() \
 		and _signs.is_empty() and _shops.is_empty() and _lamps.is_empty() and _lights.is_empty() \
-		and _fences.is_empty() and _street_life.is_empty() and _extras.is_empty() \
+		and _fences.is_empty() and _street_life.is_empty() and _extras.is_empty() and _rails.is_empty() \
 		and _overgrowth.is_empty() and _next >= _tiles.size()
 
 
@@ -229,6 +231,10 @@ func _add_next_piece() -> bool:
 		part = "bridges and tunnels"
 		_add_structures(_result)
 		_result = {}
+	elif not _rails.is_empty():
+		part = "railway"
+		_add_rails()
+		_rails = {}
 	elif not _buildings.is_empty():
 		part = "buildings picture"
 		_house_mesh = _add_landscape(_buildings, materials["building"], _walls,
@@ -823,3 +829,44 @@ func sync_bodies() -> void:
 	for child in get_children():
 		if child is StaticBody3D:
 			child.force_update_transform()
+
+
+## The railway of this cell: one mesh with vertex colours, collision for ballast and
+## platforms, and a name board for each station.
+func _add_rails() -> void:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = _rails["vertices"]
+	arrays[Mesh.ARRAY_NORMAL] = _rails["normals"]
+	arrays[Mesh.ARRAY_COLOR] = _rails["colors"]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if not materials.has("rails"):
+		var material := StandardMaterial3D.new()
+		material.vertex_color_use_as_albedo = true
+		material.vertex_color_is_srgb = true
+		material.roughness = 0.85
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		materials["rails"] = material
+	mesh.surface_set_material(0, materials["rails"])
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.visibility_range_end = 1500.0
+	add_child(instance)
+	for board: Dictionary in _rails["labels"]:
+		if str(board["text"]) == "":
+			continue
+		var text := Label3D.new()
+		text.text = str(board["text"])
+		text.font_size = 32
+		text.pixel_size = 0.01
+		text.outline_size = 4
+		text.modulate = Color(1, 1, 1)
+		text.position = board["position"]
+		text.rotation.y = float(board["yaw"])
+		text.visibility_range_end = 250.0
+		add_child(text)
+	var faces: PackedVector3Array = _rails["solid"]
+	for start in range(0, faces.size(), 6000):
+		_solid.append([faces.slice(start, mini(start + 6000, faces.size())), LAYER_GROUND, "ground"])

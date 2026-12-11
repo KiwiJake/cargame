@@ -215,3 +215,9 @@ Known Phase 1 limits: flat map; water drawn from lines and way outlines only
 - https://github.com/tilezen/joerd/blob/master/docs/formats.md
 - https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 - https://github.com/tilezen/joerd/blob/master/docs/use-service.md
+
+## Railways (src/rail)
+
+`rail_network.gd` (data, junction graph, routing, saving) <- `rail_importer.gd` (Overpass JSON and GeoJSON, NZTM or WGS84) <- `rail_downloader.gd` (free, band by band, budgeted).
+`rail_planner.gd` makes one cell's track mesh and collision inside `ChunkBuilder` (worker thread); `RoadChunk._add_rails` attaches it.
+`train_sim.gd` is the timetable and movement, with no nodes; `train_meshes.gd` and `rail_system.gd` draw and load. Config: `config/rail/*.json`. See `docs/RAIL.md`.

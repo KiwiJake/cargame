@@ -83,6 +83,8 @@ const CONTROL_GROUPS := [
 	["Game", [
 		[["Esc"], "Pause and this menu"],
 		[["F3"], "Statistics"],
+		[["F9"], "Download the railways (free; Shift+F9 fetches everything again)"],
+		[["F10"], "Rebuild the railways from saved files (no internet)"],
 		[["F11"], "Full screen"],
 		[["L"], "Mark a lag spike in the lag log"],
 	]],

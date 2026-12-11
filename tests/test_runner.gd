@@ -43,6 +43,10 @@ const SCRIPTS := [
 	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
 	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd", "res://src/buildings/house_interior.gd",
 	"res://src/radio/radio_player.gd", "res://src/character/car_entry.gd", "res://src/vehicle/car_doors.gd", "res://src/vehicle/car_windows.gd", "res://src/radio/live_radio.gd", "res://src/radio/radio_display.gd", "res://src/radio/radio_screen.gd",
+	"res://src/rail/rail_network.gd", "res://src/rail/rail_importer.gd",
+	"res://src/rail/rail_planner.gd", "res://src/rail/rail_downloader.gd",
+	"res://src/rail/train_meshes.gd", "res://src/rail/train_sim.gd",
+	"res://src/rail/rail_system.gd",
 	"res://src/main.gd",
 ]
 const TEMP := "user://selftest"
@@ -109,7 +113,7 @@ func _ready() -> void:
 				_test_modern_house_and_roads,
 				_test_photo_house, _test_climate,
 				_test_saved_places,
-				_test_street_edges, _test_heritage_pub, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest, _test_car_entry, _test_car_windows, _test_drift_physics]:
+				_test_street_edges, _test_heritage_pub, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest, _test_car_entry, _test_car_windows, _test_drift_physics, _test_rail]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -125,6 +129,228 @@ func _ready() -> void:
 		_clean_up()
 	waiting.queue_free()
 	_report()
+
+
+## Railway: importing, junctions, routing, saving, track geometry and train running, all on
+## made-up test data (not real railway data).
+func _test_rail() -> bool:
+	var Network = load("res://src/rail/rail_network.gd")
+	var Importer = load("res://src/rail/rail_importer.gd")
+	var Planner = load("res://src/rail/rail_planner.gd")
+	var Sim = load("res://src/rail/train_sim.gd")
+	var Meshes = load("res://src/rail/train_meshes.gd")
+	var Downloader = load("res://src/rail/rail_downloader.gd")
+	var lat0 := -43.5309
+	var lon0 := 172.6365
+	var geometry := func(points: Array) -> Array:
+		var list: Array = []
+		for p in points:
+			list.append({"lat": lat0 + float(p[0]), "lon": lon0 + float(p[1])})
+		return list
+	var elements: Array = [
+		{"type": "way", "id": 1, "tags": {"railway": "rail", "maxspeed": "80", "electrified": "contact_line"},
+			"geometry": geometry.call([[0, 0], [0, 0.01], [0, 0.02]])},
+		{"type": "way", "id": 2, "tags": {"railway": "rail", "bridge": "yes"},
+			"geometry": geometry.call([[0, 0.02], [0, 0.03], [0, 0.04]])},
+		{"type": "way", "id": 3, "tags": {"railway": "rail", "usage": "branch", "tunnel": "yes"},
+			"geometry": geometry.call([[0, 0.02], [-0.005, 0.0225], [-0.01, 0.025]])},
+		{"type": "way", "id": 4, "tags": {"railway": "platform"},
+			"geometry": geometry.call([[-0.00006, 0.0001], [-0.00006, 0.0004], [-0.00012, 0.0004],
+				[-0.00012, 0.0001], [-0.00006, 0.0001]])},
+		{"type": "way", "id": 5, "tags": {"railway": "abandoned"},
+			"geometry": geometry.call([[0.01, 0], [0.01, 0.01]])},
+		{"type": "node", "id": 11, "lat": lat0, "lon": lon0 + 0.0001,
+			"tags": {"railway": "station", "name": "Alpha Railway Station"}},
+		{"type": "node", "id": 12, "lat": lat0, "lon": lon0 + 0.0399,
+			"tags": {"railway": "station", "name": "Ōmega"}},
+		{"type": "node", "id": 13, "lat": lat0 - 0.0098, "lon": lon0 + 0.0249,
+			"tags": {"railway": "halt", "name": "Branch Halt"}},
+		{"type": "node", "id": 14, "lat": lat0, "lon": lon0 + 0.005,
+			"tags": {"railway": "level_crossing", "crossing:light": "yes"}},
+		{"type": "node", "id": 15, "lat": lat0, "lon": lon0 + 0.012, "tags": {"railway": "signal"}},
+		{"type": "node", "id": 16, "lat": lat0, "lon": lon0 + 0.02, "tags": {"railway": "switch"}},
+	]
+	var importer = Importer.new()
+	var added: int = importer.add_overpass(JSON.stringify({"elements": elements}), "test")
+	_check(added == 10, "rail: the importer reads ways, platform and points (%d)" % added)
+	_check(importer.add_overpass("not json", "bad") == -1, "rail: a bad file is refused")
+	importer.add_overpass(JSON.stringify({"elements": elements}), "test")  # Same objects again.
+	var network = importer.network
+	_check(network.ways.size() == 3, "rail: abandoned track is left out, repeated ways are not doubled")
+	importer.finish()
+	_check(network.edges.size() == 3 and network.node_xy.size() / 2 == 4,
+		"rail: the junction splits the ways into 3 pieces joined at 4 nodes")
+	_check(network.stations.size() == 3 and network.crossings.size() == 1 \
+		and network.signals.size() == 1 and network.switches.size() == 1 and network.platforms.size() == 1,
+		"rail: stations, crossing, signal, switch and platform are kept")
+	_check(network.crossings[0]["lights"], "rail: crossing lights are read")
+	var projection = load("res://src/geo/nztm_projection.gd").new()
+	var en: PackedFloat64Array = projection.forward(lat0, lon0)
+	var first: PackedFloat64Array = network.ways[0]["xy"]
+	_check(absf(first[0] - en[0]) < 0.01 and absf(first[1] + en[1]) < 0.01,
+		"rail: positions are NZTM grid coordinates in 64-bit numbers")
+	_check(Sim.normalise("Ōtira Railway Station") == "otira" and Sim.normalise("Arthur's Pass") == "arthurs pass",
+		"rail: station names are compared without macrons and 'station'")
+
+	# GeoJSON in NZTM and in WGS84 gives the same track.
+	var nztm_line := [[en[0], en[1]], [en[0] + 100.0, en[1]]]
+	var geojson = Importer.new()
+	var both := {"type": "FeatureCollection", "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::2193"}},
+		"features": [{"type": "Feature", "properties": {"name": "Line"},
+			"geometry": {"type": "LineString", "coordinates": nztm_line}}]}
+	var wgs := {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {},
+		"geometry": {"type": "LineString", "coordinates": [[lon0, lat0], [lon0 + 0.001, lat0]]}}]}
+	_check(geojson.add_geojson(JSON.stringify(both), "nztm file") == 1
+		and geojson.add_geojson(JSON.stringify(wgs), "wgs file") == 1, "rail: GeoJSON lines are read")
+	var a: PackedFloat64Array = geojson.network.ways[0]["xy"]
+	var b: PackedFloat64Array = geojson.network.ways[1]["xy"]
+	_check(absf(a[0] - b[0]) < 0.01 and absf(a[1] - b[1]) < 0.01,
+		"rail: NZTM and WGS84 GeoJSON land on the same spot")
+	_check(geojson.network.sources.size() == 2, "rail: every source is recorded for the credits")
+
+	# Saving.
+	var file := TEMP + "/rail.bin"
+	_check(network.save(file), "rail: the network saves")
+	var again = Network.new()
+	_check(again.load_file(file) and again.edges.size() == 3 and again.stations.size() == 3,
+		"rail: the saved network loads back")
+
+	# Finding and routing.
+	var alpha: Dictionary = {}
+	var sim = Sim.new()
+	sim.setup(network, {"car": {"length": 20.0, "width": 2.8, "height": 3.6, "kind": "emu"}},
+		{"unit": {"category": "passenger", "max_speed_kmh": 90, "acceleration": 0.6, "braking": 0.8,
+			"consist": [{"car": "car", "count": 2}]}})
+	alpha = sim.find_station(["Alpha"])
+	var omega: Dictionary = sim.find_station(["Omega"])
+	var halt: Dictionary = sim.find_station(["Branch Halt"])
+	_check(not alpha.is_empty() and not omega.is_empty() and not halt.is_empty(),
+		"rail: stations are found on the track by name (with or without macrons)")
+	var way_there: Array = network.route(alpha, omega)
+	var length := 0.0
+	for piece: Dictionary in way_there:
+		length += absf(float(piece["to"]) - float(piece["from"]))
+	_check(way_there.size() == 2 and length > 3100.0 and length < 3400.0,
+		"rail: a route follows the track for about 3.2 km (%.0f m)" % length)
+	var to_halt: Array = network.route(omega, halt)
+	_check(to_halt.size() >= 2 and int(to_halt[to_halt.size() - 1]["edge"]) == int(halt["edge"]),
+		"rail: a route turns off at the junction onto the branch")
+	_check(network.route(alpha, {"edge": 0, "distance": 10.0}).size() == 1,
+		"rail: a route on one piece of track is direct")
+
+	# Track geometry for the cell holding the start.
+	var cell: Vector2i = Network.cell_of(float(network.stations[0]["x"]), float(network.stations[0]["y"]))
+	var terrain = load("res://src/terrain/height_grid.gd").new()
+	var planner = Planner.new()
+	var world_frame = load("res://src/geo/world_frame.gd").new(lat0, lon0)
+	planner.plan(network, cell, terrain, world_frame, null)
+	var made: Dictionary = planner.result()
+	_check(not planner.is_empty() and made["vertices"].size() % 3 == 0
+		and made["vertices"].size() == made["normals"].size() and made["vertices"].size() == made["colors"].size(),
+		"rail: the cell gets track geometry with matching arrays (%d vertices)" % made["vertices"].size())
+	_check(made["solid"].size() > 0 and made["solid"].size() % 3 == 0,
+		"rail: ballast and platforms have collision")
+	var names: Array = []
+	for board in made["labels"]:
+		names.append(board["text"])
+	_check("Alpha Railway Station" in names, "rail: a station gets its name board")
+	var levelled: Array = Planner.ground_ways(network, cell)
+	_check(not levelled.is_empty(), "rail: ground is levelled along ordinary track")
+	var bridge_only = Importer.new()
+	bridge_only.add_overpass(JSON.stringify({"elements": [elements[1]]}), "bridge")
+	bridge_only.finish()
+	_check(Planner.ground_ways(bridge_only.network, Network.cell_of(first[0] + 2400.0, first[1])).is_empty(),
+		"rail: bridges are not levelled into the ground")
+	var empty_cell = Planner.new()
+	empty_cell.plan(network, Vector2i(cell.x + 40, cell.y), terrain, world_frame, null)
+	_check(empty_cell.is_empty(), "rail: a cell with no track stays empty")
+
+	# Train shapes.
+	for kind in ["loco", "wagon", "emu", "carriage"]:
+		var mesh: ArrayMesh = Meshes.build({"kind": kind, "length": 18.0, "width": 2.8, "height": 3.7,
+			"body": "#c8102e", "stripe": "#222222", "roof": "#888888"})
+		_check(mesh.get_surface_count() == 1, "rail: a '%s' train shape is made" % kind)
+	var types_file := FileAccess.get_file_as_string("res://config/rail/trains.json")
+	var service_file := FileAccess.get_file_as_string("res://config/rail/services.json")
+	var types_json = JSON.parse_string(types_file)
+	var services_json = JSON.parse_string(service_file)
+	_check(types_json is Dictionary and services_json is Dictionary, "rail: train and service files are valid JSON")
+	if types_json is Dictionary and services_json is Dictionary:
+		var known := true
+		for id in types_json["trains"]:
+			for part in types_json["trains"][id]["consist"]:
+				known = known and types_json["cars"].has(part["car"])
+		for service in services_json["services"]:
+			known = known and types_json["trains"].has(service["train"])
+		_check(known, "rail: every train and service in the config files refers to something that exists")
+
+	# Running trains.
+	var services := [
+		{"id": "east", "name": "East", "train": "unit", "every_minutes": 3.0, "offset_minutes": 0.0,
+			"stops": [{"station": "Alpha", "dwell": 0}, {"station": "Omega", "dwell": 0}]},
+		{"id": "west", "name": "West", "train": "unit", "every_minutes": 3.0, "offset_minutes": 1.5,
+			"stops": [{"station": "Omega", "dwell": 0}, {"station": "Alpha", "dwell": 0}]},
+		{"id": "branch", "name": "Branch", "train": "unit", "departures": ["10:00"],
+			"stops": [{"station": "Alpha", "dwell": 0}, {"station": "Branch Halt", "dwell": 20}]},
+		{"id": "ghost", "name": "Ghost", "train": "unit", "every_minutes": 5.0,
+			"stops": [{"station": "Alpha"}, {"station": "Nowhere Town"}]},
+		{"id": "wrong", "name": "Wrong", "train": "steam", "every_minutes": 5.0,
+			"stops": [{"station": "Alpha"}, {"station": "Omega"}]},
+	]
+	var planned: int = sim.plan_services(services)
+	_check(planned == 3 and sim.problems.size() == 2,
+		"rail: services with a missing station or train type are skipped and explained (%d planned)" % planned)
+	var plan: Dictionary = sim.plans[0]
+	var total := float(plan["total"])
+	_check(total > 3100.0 and plan["stops"].size() == 2 and float(plan["stops"][1]["s"]) == total,
+		"rail: a plan joins its stops along the track")
+	var head: PackedFloat64Array = sim.path_sample(plan, 0.0)
+	var behind: PackedFloat64Array = sim.path_sample(plan, -50.0)
+	_check(absf(head[0] - behind[0] - 50.0 * head[2]) < 0.01, "rail: the track is continued behind the start")
+	var pace: PackedFloat64Array = sim.path_sample(plan, 1000.0)
+	_check(pace[0] > head[0] + 900.0, "rail: positions along the plan run along the track")
+
+	var run := func(target, seconds: float, clock0: float) -> Dictionary:
+		var overlaps := 0
+		var fastest := 0.0
+		for tick in int(seconds / 0.5):
+			target.step(0.5, clock0 + float(tick) * 0.5)
+			var spans: Array = []
+			for train in target.trains:
+				fastest = maxf(fastest, train.v)
+				for item: Array in target.footprint(train):
+					spans.append([train.id, item[0], item[1], item[2]])
+			for i in spans.size():
+				for j in range(i + 1, spans.size()):
+					if spans[i][0] != spans[j][0] and spans[i][1] == spans[j][1] \
+							and spans[i][3] > spans[j][2] and spans[j][3] > spans[i][2]:
+						overlaps += 1
+		return {"overlaps": overlaps, "fastest": fastest}
+
+	# Trains going the same way, and a branch service started by the game clock.
+	var follow = Sim.new()
+	follow.setup(network, sim.car_specs, sim.train_types)
+	follow.plan_services([services[0], services[2]])
+	follow.start_session(9.99 * 3600.0)  # Just before the 10:00 departure.
+	var first_count: int = follow.trains.size()
+	var outcome: Dictionary = run.call(follow, 1200.0, 9.99 * 3600.0)
+	_check(first_count >= 1, "rail: trains already under way are placed at the start (%d)" % first_count)
+	_check(outcome["overlaps"] == 0, "rail: following trains never share a stretch of track (%d)" % outcome["overlaps"])
+	_check(follow.completed_count > 3, "rail: trains reach their last stop (%d did)" % follow.completed_count)
+	_check(outcome["fastest"] <= 90.0 / 3.6 + 0.01 and outcome["fastest"] > 10.0,
+		"rail: speeds stay within the train's limit (%.1f m/s)" % outcome["fastest"])
+
+	# Trains meeting head on, on one track: they must stop short and one is taken off.
+	var opposed = Sim.new()
+	opposed.setup(network, sim.car_specs, sim.train_types)
+	opposed.plan_services([services[0], services[1]])
+	opposed.start_session(0.0)
+	var meeting: Dictionary = run.call(opposed, 1800.0, 0.0)
+	_check(meeting["overlaps"] == 0, "rail: trains meeting head on stop short (%d overlaps)" % meeting["overlaps"])
+	_check(opposed.withdrawn_count > 0, "rail: a stuck train is taken off the line (%d)" % opposed.withdrawn_count)
+	_check(Downloader.query_for(-45.0, -44.0).contains("railway") and Downloader.query_for(-45.0, -44.0).contains("[bbox:"),
+		"rail: the download query asks for railways in a band")
+	return true
 
 
 func _test_projection() -> bool:

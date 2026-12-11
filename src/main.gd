@@ -111,12 +111,14 @@ var _show_stats := false
 var _download_queued := false
 var _download_started := 0  # Time in milliseconds.
 var _importer  # The running map file import, or null.
+var _rail  # Railways and trains, or null if their scripts cannot load.
 var _import_task := -1
 
 
 const WALKER_SCRIPT := "res://src/character/walker.gd"
 const HUMANOID_SCRIPT := "res://src/character/humanoid.gd"
 const SOUND_SCRIPT := "res://src/audio/sound_system.gd"
+const RAIL_SCRIPT := "res://src/rail/rail_system.gd"
 const SAVE_SCRIPT := "res://src/save/save_game.gd"
 const LIGHTS_SCRIPT := "res://src/vehicle/car_lights.gd"
 const SAVE_EVERY := 5.0
@@ -196,6 +198,12 @@ func _ready() -> void:
 	add_child(_auto)
 	_auto.setup(config, budget, _frame, _store)
 	_auto.saved.connect(_on_auto_saved)
+	var rail_script: Script = load(RAIL_SCRIPT)
+	if rail_script != null and rail_script.can_instantiate():
+		_rail = rail_script.new()
+		add_child(_rail)
+		_rail.setup(_streamer, _atmosphere, budget, config.get("rail", {}))
+		_rail.message.connect(func(text: String) -> void: _notify(text, 8.0))
 	_pause.show_download_settings(_auto.enabled)
 	_pause.automatic_changed.connect(_auto.set_enabled)
 	_streamer.ground_moved.connect(_on_ground_moved)
@@ -361,6 +369,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		_reset_car()
 	elif event.physical_keycode == KEY_F3:
 		_show_stats = not _show_stats
+	elif event.physical_keycode == KEY_F9 and _rail != null:
+		# F9 downloads the railways; Shift+F9 fetches every part again.
+		_rail.download(event.shift_pressed)
+	elif event.physical_keycode == KEY_F10 and _rail != null:
+		_rail.rebuild()
 	elif event.physical_keycode == KEY_F:
 		_toggle_car()
 	elif event.physical_keycode == KEY_V:
@@ -1465,7 +1478,8 @@ func _stats_text() -> String:
 		stats["buildings"],
 		Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
-		geo[0], geo[1], _streamer.ground_height(_here())] + _car_stats_text()
+		geo[0], geo[1], _streamer.ground_height(_here())] + _car_stats_text() \
+		+ (("\n" + _rail.status_line()) if _rail != null else "")
 
 
 ## What the car's engine and wheels are doing, for finding handling problems (F3).

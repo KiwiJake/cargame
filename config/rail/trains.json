@@ -1,0 +1,33 @@
+{
+  "_about": "Train types. Every shape here is a PLACEHOLDER made from boxes (no train models exist in the project yet). Change colours, sizes and consists freely; this file holds no geography. 'kind' picks the shape: loco, wagon, emu, carriage.",
+  "cars": {
+    "kr_loco": {"kind": "loco", "length": 17.5, "width": 2.8, "height": 3.9, "body": "#c8102e", "stripe": "#1a1a1a", "roof": "#3a3a3a", "placeholder": true},
+    "kr_wagon_box": {"kind": "wagon", "load": "box", "length": 13.5, "width": 2.7, "height": 3.6, "body": "#7a7d80", "roof": "#5a5d60", "placeholder": true},
+    "kr_wagon_container": {"kind": "wagon", "load": "container", "length": 19.0, "width": 2.7, "height": 3.8, "body": "#2a2a2c", "seed": 0, "placeholder": true},
+    "kr_wagon_flat": {"kind": "wagon", "load": "flat", "length": 13.5, "width": 2.7, "height": 1.3, "body": "#2a2a2c", "placeholder": true},
+    "akl_emu": {"kind": "emu", "length": 22.0, "width": 2.9, "height": 3.7, "body": "#f0f0f0", "stripe": "#1d4e9e", "roof": "#9a9a9a", "placeholder": true},
+    "wgn_emu": {"kind": "emu", "length": 22.0, "width": 2.9, "height": 3.7, "body": "#efefef", "stripe": "#c8102e", "roof": "#8d8d8d", "placeholder": true},
+    "alpine_loco": {"kind": "loco", "length": 17.5, "width": 2.8, "height": 3.9, "body": "#2d6fa8", "stripe": "#d8d8d8", "roof": "#3a3a3a", "placeholder": true},
+    "alpine_carriage": {"kind": "carriage", "length": 20.5, "width": 2.85, "height": 3.7, "body": "#c9ced2", "stripe": "#2d6fa8", "roof": "#8f9498", "placeholder": true},
+    "explorer_loco": {"kind": "loco", "length": 17.5, "width": 2.8, "height": 3.9, "body": "#1f5aa0", "stripe": "#d8d8d8", "roof": "#3a3a3a", "placeholder": true},
+    "explorer_carriage": {"kind": "carriage", "length": 20.5, "width": 2.85, "height": 3.7, "body": "#c9ced2", "stripe": "#1f5aa0", "roof": "#8f9498", "placeholder": true},
+    "pacific_loco": {"kind": "loco", "length": 17.5, "width": 2.8, "height": 3.9, "body": "#3b9ad9", "stripe": "#d8d8d8", "roof": "#3a3a3a", "placeholder": true},
+    "pacific_carriage": {"kind": "carriage", "length": 20.5, "width": 2.85, "height": 3.7, "body": "#c9ced2", "stripe": "#3b9ad9", "roof": "#8f9498", "placeholder": true}
+  },
+  "trains": {
+    "kiwirail_freight": {"name": "KiwiRail freight", "category": "freight", "max_speed_kmh": 80, "acceleration": 0.22, "braking": 0.5,
+      "consist": [{"car": "kr_loco", "count": 2}, {"car": "kr_wagon_container", "count": 6}, {"car": "kr_wagon_box", "count": 8}, {"car": "kr_wagon_flat", "count": 4}]},
+    "kiwirail_freight_short": {"name": "KiwiRail local freight", "category": "freight", "max_speed_kmh": 60, "acceleration": 0.25, "braking": 0.5,
+      "consist": [{"car": "kr_loco", "count": 1}, {"car": "kr_wagon_box", "count": 6}, {"car": "kr_wagon_container", "count": 3}]},
+    "auckland_commuter": {"name": "Auckland commuter", "category": "passenger", "max_speed_kmh": 100, "acceleration": 0.9, "braking": 0.9,
+      "consist": [{"car": "akl_emu", "count": 6}]},
+    "wellington_commuter": {"name": "Wellington commuter", "category": "passenger", "max_speed_kmh": 90, "acceleration": 0.9, "braking": 0.9,
+      "consist": [{"car": "wgn_emu", "count": 4}]},
+    "tranzalpine": {"name": "TranzAlpine", "category": "passenger", "max_speed_kmh": 100, "acceleration": 0.45, "braking": 0.7,
+      "consist": [{"car": "alpine_loco", "count": 1}, {"car": "alpine_carriage", "count": 6}]},
+    "northern_explorer": {"name": "Northern Explorer", "category": "passenger", "max_speed_kmh": 100, "acceleration": 0.45, "braking": 0.7,
+      "consist": [{"car": "explorer_loco", "count": 1}, {"car": "explorer_carriage", "count": 6}]},
+    "coastal_pacific": {"name": "Coastal Pacific", "category": "passenger", "max_speed_kmh": 100, "acceleration": 0.45, "braking": 0.7,
+      "consist": [{"car": "pacific_loco", "count": 1}, {"car": "pacific_carriage", "count": 6}]}
+  }
+}

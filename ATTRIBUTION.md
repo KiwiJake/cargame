@@ -35,3 +35,19 @@ this project by the scripts in `tools/assets` and `tools/blender`. The sign lett
 with Liberation Sans Bold (SIL Open Font License) as a stand-in for the road sign typeface.
 Stop, Give Way, speed limit, crossing and street name points come from OpenStreetMap
 (covered by the OpenStreetMap row above).
+
+## Railways
+
+Track, bridges, tunnels, level crossings, platforms, stations, signals and points come from
+OpenStreetMap (covered by the OpenStreetMap row above: ODbL 1.0, "© OpenStreetMap
+contributors"). They are downloaded on request (F9) and saved on the player's own computer
+under `user://rail`; nothing is stored in this repository.
+
+KiwiRail and LINZ layers are NOT used by default. The KiwiRail rail line layer published
+through the New Zealand open data catalogue is described by its publisher as "illustrative
+and indicative only", and its licence terms could not be confirmed when this was written.
+You may import such a file yourself (see `docs/RAIL.md`), but check its licence and add its
+credit text in the file's `.options.json` first. The credit is saved with the data.
+
+Trains, train routes and timetables are made up for the game (config/rail/*.json). They are
+not KiwiRail, Auckland Transport or Metlink timetables. The train shapes are placeholders.

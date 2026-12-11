@@ -52,6 +52,8 @@ var store
 var tiles
 ## True once elevation data exists.
 var hills := false
+## The railway (RailNetwork), or null. Set by RailSystem, which then calls clear().
+var rail_network
 var _covered: Dictionary = {}  # Vector2i -> true if there is elevation data
 var _far: MeshInstance3D
 var _far_centre := Vector2.ZERO  # Grid coordinates (rounded to 100 m).
@@ -73,6 +75,7 @@ var _labels_checked := 0  # Time (ms) of the last street name lettering check.
 var _ground: Node3D
 var _job  # The ChunkBuilder running in the background, or null.
 var _task := -1
+var _job_started := 0  # Time.get_ticks_usec() when the background job began.
 var _stale: Dictionary = {}  # Loaded cells whose saved data has changed.
 var _failed: Dictionary = {}  # Cells that could not be read.
 
@@ -318,7 +321,9 @@ func load_now(pos: Vector2, radius: float) -> void:
 			_stale.erase(cell)
 			_failed.erase(cell)
 			var job = _new_job(cell)
+			var built_from := Time.get_ticks_usec()
 			job.run()
+			LagNotes.add("cell %d,%d built right now (game waits)" % [cell.x, cell.y], built_from, 0.0)
 			_add_chunk(cell, job.result)
 		if _pending.has(cell):
 			_pending[cell].attach(ALL_TILES)
@@ -345,6 +350,8 @@ func finish_loading() -> void:
 	WorkerThreadPool.wait_for_task_completion(_task)
 	var job = _job
 	_job = null
+	LagNotes.add("cell %d,%d built in the background (since start)" % [job.cell.x, job.cell.y],
+		_job_started, 0.0)
 	_add_chunk(job.cell, job.result)
 
 
@@ -458,12 +465,14 @@ func _new_job(cell: Vector2i):
 	job.path = store.file_of(cell) if store.has_data(cell) else ""
 	job.frame = frame
 	job.tiles = tiles if hills else null
+	job.rail = rail_network
 	return job
 
 
 func _start_job(cell: Vector2i) -> void:
 	_stale.erase(cell)
 	_job = _new_job(cell)
+	_job_started = Time.get_ticks_usec()
 	_task = WorkerThreadPool.add_task(_job.run, false, "Build map cell")
 
 
