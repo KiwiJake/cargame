@@ -1,5 +1,5 @@
 {
-  "_about": "Train types. Every shape here is a PLACEHOLDER made from boxes (no train models exist in the project yet). Change colours, sizes and consists freely; this file holds no geography. 'kind' picks the shape: loco, wagon, emu, carriage.",
+  "_about": "Train types. The Flying Scotsman (steam_loco, steam_tender, vintage_coach) is a modelled engine; every other shape is a PLACEHOLDER made from boxes. Change colours, sizes and consists freely; this file holds no geography. 'kind' picks the shape: loco, wagon, emu, carriage.",
   "cars": {
     "kr_loco": {"kind": "loco", "length": 17.5, "width": 2.8, "height": 3.9, "body": "#c8102e", "stripe": "#1a1a1a", "roof": "#3a3a3a", "placeholder": true},
     "kr_wagon_box": {"kind": "wagon", "load": "box", "length": 13.5, "width": 2.7, "height": 3.6, "body": "#7a7d80", "roof": "#5a5d60", "placeholder": true},
@@ -12,6 +12,9 @@
     "explorer_loco": {"kind": "loco", "length": 17.5, "width": 2.8, "height": 3.9, "body": "#1f5aa0", "stripe": "#d8d8d8", "roof": "#3a3a3a", "placeholder": true},
     "explorer_carriage": {"kind": "carriage", "length": 20.5, "width": 2.85, "height": 3.7, "body": "#c9ced2", "stripe": "#1f5aa0", "roof": "#8f9498", "placeholder": true},
     "pacific_loco": {"kind": "loco", "length": 17.5, "width": 2.8, "height": 3.9, "body": "#3b9ad9", "stripe": "#d8d8d8", "roof": "#3a3a3a", "placeholder": true},
+    "scotsman_loco": {"kind": "steam_loco", "length": 12.4, "width": 2.74, "height": 4.1, "body": "#33753c", "stripe": "#b3141b", "smoke": [0.0, 4.02, -4.9]},
+    "scotsman_tender": {"kind": "steam_tender", "length": 8.9, "width": 2.74, "height": 3.95, "body": "#33753c", "stripe": "#b3141b"},
+    "scotsman_coach": {"kind": "vintage_coach", "length": 20.0, "width": 2.74, "height": 3.6, "body": "#6e1a22", "stripe": "#e6dcb4", "roof": "#8d8f92"},
     "pacific_carriage": {"kind": "carriage", "length": 20.5, "width": 2.85, "height": 3.7, "body": "#c9ced2", "stripe": "#3b9ad9", "roof": "#8f9498", "placeholder": true}
   },
   "trains": {
@@ -23,6 +26,8 @@
       "consist": [{"car": "akl_emu", "count": 6}]},
     "wellington_commuter": {"name": "Wellington commuter", "category": "passenger", "max_speed_kmh": 90, "acceleration": 0.9, "braking": 0.9,
       "consist": [{"car": "wgn_emu", "count": 4}]},
+    "flying_scotsman": {"name": "Flying Scotsman", "category": "passenger", "max_speed_kmh": 90, "acceleration": 0.35, "braking": 0.6,
+      "consist": [{"car": "scotsman_loco", "count": 1}, {"car": "scotsman_tender", "count": 1}, {"car": "scotsman_coach", "count": 8}]},
     "tranzalpine": {"name": "TranzAlpine", "category": "passenger", "max_speed_kmh": 100, "acceleration": 0.45, "braking": 0.7,
       "consist": [{"car": "alpine_loco", "count": 1}, {"car": "alpine_carriage", "count": 6}]},
     "northern_explorer": {"name": "Northern Explorer", "category": "passenger", "max_speed_kmh": 100, "acceleration": 0.45, "braking": 0.7,

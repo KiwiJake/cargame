@@ -14,6 +14,7 @@
   bell yet.
 * Trains that run on that track by themselves, stop at stations, keep clear of each other and
   can be heard-free (no sound yet) and driven into by the player's car (they are solid).
+* The **Flying Scotsman**: a modelled steam locomotive (4-6-2, apple-green with a red buffer beam, smokebox with a silver door ring, chimney, dome, cab, spoked wheels with rods), its tender and eight maroon-and-cream coaches, with steam puffing from the chimney. It runs as the Christchurch to Waipara service (`flying_scotsman` in `config/rail/trains.json`, `example_main_north_freight` in `services.json`; change `train` there to use it on any other service). The wheels and rods do not turn yet, and it has no number or name plates.
 * Timetables and train types in two files you can edit: `config/rail/services.json` and
   `config/rail/trains.json`. They contain no geography.
 
@@ -94,5 +95,5 @@ file offline: if one is missing, add an alternative spelling in `names`.
 * Station buildings are only those already drawn from OpenStreetMap buildings; stations with
   no mapped platform get a name board only. Yards and freight terminals are drawn as the
   tracks that are mapped, with no extra buildings.
-* All trains are placeholder boxes (config/rail/trains.json says so). No sound.
+* All trains except the Flying Scotsman are placeholder boxes (config/rail/trains.json says so). No sound.
 * Not run in Godot yet when this was written: see the test list (F6) for results.

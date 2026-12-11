@@ -1,0 +1,9 @@
+NZDriving lag report, started 2026-12-11 23:08:12
+Godot 4.7.2-stable (official), run from the editor: true
+renderer forward_plus, driver vulkan
+graphics card NVIDIA GeForce RTX 2070 SUPER, API 1.4.357
+graphics driver NVIDIA, 32.0.16.2147
+processor AMD Ryzen 7 7800X3D 8-Core Processor
+screen 60 Hz, vsync mode 1, window (2560, 1369)
+----- times are seconds since the start. The first few seconds are loading.
+[    1.50] !!!!! NOT RESPONDING: no new frame for 1.5 s, stopped in: starting

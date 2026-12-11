@@ -7,6 +7,7 @@ extends RefCounted
 ##
 ## Kinds: "loco" (hood and cab), "wagon" (flat deck with an optional box body or containers),
 ## "emu" (a car with a cab at both ends, for commuter units), "carriage" (a passenger car).
+## Also "steam_loco", "steam_tender" and "vintage_coach" (the Flying Scotsman, in steam_meshes.gd).
 
 const WINDOWS := Color(0.07, 0.09, 0.13)
 const UNDERFRAME := Color(0.1, 0.1, 0.11)
@@ -21,7 +22,11 @@ var _colors := PackedColorArray()
 
 ## Returns an ArrayMesh for a car spec (see config/rail/trains.json).
 static func build(spec: Dictionary) -> ArrayMesh:
-	var maker := new()
+	var maker = new()
+	var kind := str(spec.get("kind", ""))
+	if kind.begins_with("steam_") or kind == "vintage_coach":
+		# Steam engine, tender and old-fashioned coach: see steam_meshes.gd.
+		maker = load("res://src/rail/steam_meshes.gd").new()
 	maker._make(spec)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
@@ -130,7 +135,9 @@ func _box(low: Vector3, high: Vector3, paint: Color) -> void:
 
 
 func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3, paint: Color) -> void:
-	for point in [a, b, c, a, c, d]:
+	# Godot draws the clockwise side as the front: every face here is given anticlockwise as
+	# seen from outside, so it is written out the other way round.
+	for point in [a, c, b, a, d, c]:
 		_vertices.append(point)
 		_normals.append(normal)
 		_colors.append(paint)

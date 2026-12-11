@@ -44,6 +44,7 @@ var _running := false
 var _accumulator := 0.0
 var _views: Dictionary = {}  # train id -> Array of car bodies
 var _meshes: Dictionary = {}
+var _steam_mesh: Mesh
 var _material: StandardMaterial3D
 var _drawn := 0
 var _crossing_timer := 0.0
@@ -286,10 +287,59 @@ func _make_view(train) -> Array:
 		instance.material_override = _material
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		body.add_child(instance)
+		var smoke: Array = spec.get("smoke", [])
+		if smoke.size() == 3:
+			body.add_child(_steam_plume(Vector3(float(smoke[0]), float(smoke[1]), float(smoke[2]))))
 		body.visible = false
 		add_child(body)
 		bodies.append(body)
 	return bodies
+
+
+## Puffs of steam from a chimney: soft white balls that rise, swell and fade, left behind in
+## the air as the engine moves on.
+func _steam_plume(at: Vector3) -> CPUParticles3D:
+	if _steam_mesh == null:
+		var ball := SphereMesh.new()
+		ball.radius = 0.5
+		ball.height = 1.0
+		ball.radial_segments = 8
+		ball.rings = 4
+		var paint := StandardMaterial3D.new()
+		paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		paint.vertex_color_use_as_albedo = true
+		paint.albedo_color = Color(0.96, 0.96, 0.97)
+		ball.material = paint
+		_steam_mesh = ball
+	var plume := CPUParticles3D.new()
+	plume.position = at
+	plume.mesh = _steam_mesh
+	plume.amount = 36
+	plume.lifetime = 5.0
+	plume.local_coords = false
+	plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	plume.direction = Vector3.UP
+	plume.spread = 14.0
+	plume.initial_velocity_min = 2.0
+	plume.initial_velocity_max = 3.4
+	plume.gravity = Vector3(0.0, 0.5, 0.0)
+	plume.damping_min = 0.5
+	plume.damping_max = 0.8
+	plume.scale_amount_min = 0.7
+	plume.scale_amount_max = 1.1
+	var grow := Curve.new()
+	grow.add_point(Vector2(0.0, 0.35))
+	grow.add_point(Vector2(1.0, 3.6))
+	plume.scale_amount_curve = grow
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1.0, 1.0, 1.0, 0.0))
+	fade.set_color(1, Color(0.9, 0.9, 0.92, 0.0))
+	fade.add_point(0.08, Color(1.0, 1.0, 1.0, 0.7))
+	fade.add_point(0.55, Color(0.93, 0.93, 0.95, 0.45))
+	plume.color_ramp = fade
+	plume.emitting = true
+	return plume
 
 
 func _mesh_of(car_id: String, spec: Dictionary) -> ArrayMesh:

@@ -291,6 +291,21 @@ func _test_rail() -> bool:
 		var mesh: ArrayMesh = Meshes.build({"kind": kind, "length": 18.0, "width": 2.8, "height": 3.7,
 			"body": "#c8102e", "stripe": "#222222", "roof": "#888888"})
 		_check(mesh.get_surface_count() == 1, "rail: a '%s' train shape is made" % kind)
+	# The Flying Scotsman: every triangle must face the way its normal says (Godot draws the
+	# clockwise side as the front), and nothing may be left empty.
+	for kind in ["steam_loco", "steam_tender", "vintage_coach"]:
+		var steam: ArrayMesh = Meshes.build({"kind": kind, "length": 12.4, "width": 2.74, "height": 4.0,
+			"body": "#2f6a35", "stripe": "#b3141b", "roof": "#8d8f92"})
+		var arrays: Array = steam.surface_get_arrays(0)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		var wrong := 0
+		for i in range(0, points.size() - 2, 3):
+			var facing := (points[i + 1] - points[i]).cross(points[i + 2] - points[i])
+			if facing.length() > 0.00001 and facing.dot(normals[i] + normals[i + 1] + normals[i + 2]) > 0.0:
+				wrong += 1
+		_check(points.size() > 300 and points.size() % 3 == 0, "rail: the '%s' model has triangles (%d)" % [kind, points.size()])
+		_check(wrong == 0, "rail: the '%s' model faces outwards (%d wrong)" % [kind, wrong])
 	var types_file := FileAccess.get_file_as_string("res://config/rail/trains.json")
 	var service_file := FileAccess.get_file_as_string("res://config/rail/services.json")
 	var types_json = JSON.parse_string(types_file)

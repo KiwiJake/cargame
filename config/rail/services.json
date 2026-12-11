@@ -28,7 +28,7 @@
     {"id": "wellington_commuter_south", "name": "Wellington commuter from Upper Hutt line (Wallaceville)", "train": "wellington_commuter", "enabled": true,
       "every_minutes": 15, "offset_minutes": 7,
       "stops": [{"station": "Upper Hutt", "names": ["Wallaceville"], "dwell": 0}, {"station": "Taita", "dwell": 30}, {"station": "Petone", "dwell": 30}, {"station": "Wellington", "dwell": 0}]},
-    {"id": "example_main_north_freight", "name": "Example freight Christchurch to Waipara (Main North Line)", "train": "kiwirail_freight", "enabled": true,
+    {"id": "example_main_north_freight", "name": "Flying Scotsman Christchurch to Waipara (Main North Line)", "train": "flying_scotsman", "enabled": true,
       "every_minutes": 12, "offset_minutes": 3,
       "stops": [{"station": "Christchurch", "dwell": 0}, {"station": "Waipara", "dwell": 0}]},
     {"id": "freight_lyttelton", "name": "Freight Christchurch to Rolleston", "train": "kiwirail_freight", "enabled": true,
