@@ -5,6 +5,8 @@ extends Node3D
 ##
 ## RailSystem tells it, a few times a second, whether a train is close (set_active).
 
+const RailAudio = preload("res://src/rail/rail_audio.gd")
+
 const LAMP_PERIOD := 1.0  # Seconds for both lamps to flash once.
 const ARMS_DELAY := 3.0  # Seconds of flashing before the arms start to come down.
 const ARM_LENGTH := 4.4
@@ -26,6 +28,9 @@ var _pivots: Array[Node3D] = []
 var _bases: Array[Basis] = []
 var _angle := ARM_UP
 var _since := 0.0
+var _bell: AudioStreamPlayer3D
+## Where the lights stand, in this node's own space (where the bell is heard from).
+var place := Vector3.ZERO
 
 
 func _ready() -> void:
@@ -36,6 +41,11 @@ func _ready() -> void:
 func setup(data: Dictionary) -> void:
 	index = int(data["index"])
 	_make_materials()
+	var near_lamps: PackedVector3Array = data["lamps_a"]
+	if not near_lamps.is_empty():
+		place = near_lamps[0]
+	elif not data["arms"].is_empty():
+		place = data["arms"][0]["pivot"]
 	for key in ["lamps_a", "lamps_b"]:
 		var triangles: PackedVector3Array = data[key]
 		if triangles.is_empty():
@@ -73,6 +83,22 @@ func set_active(on: bool) -> void:
 	active = on
 	_since = 0.0
 	set_process(true)
+	_ring_bell(on)
+
+
+## The warning bell rings while the lights flash, and stops when the arms are about to rise.
+func _ring_bell(on: bool) -> void:
+	if on:
+		if _bell == null:
+			_bell = RailAudio.player("crossing_bell", true, -3.0, 9.0, 350.0)
+			if _bell == null:
+				return
+			_bell.position = place
+			add_child(_bell)
+		if not _bell.playing:
+			_bell.play()
+	elif _bell != null and _bell.playing:
+		_bell.stop()
 
 
 func _process(delta: float) -> void:

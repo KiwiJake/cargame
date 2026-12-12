@@ -1,0 +1,63 @@
+{
+	"_about": "Famous buildings drawn with their own models. A building matches by name (any of 'names', accents and punctuation ignored); if none carries the name near 'lat'/'lon', the building at that position is used. 'mode': 'area' styles every sizeable building within 'radius' metres. Heights and colours in 'params' are estimates from photographs: edit freely. Positions marked (approx) are not surveyed.",
+	"landmarks": [
+		{
+			"id": "christchurch_cathedral",
+			"names": ["ChristChurch Cathedral", "Christ Church Cathedral"],
+			"style": "gothic",
+			"lat": -43.5310, "lon": 172.6370, "radius": 45,
+			"params": {"height": 15.0, "rise": 9.0, "stone": "#8f8a7f", "trim": "#cfc8b6", "roof": "#3f4448",
+				"rose": 1, "rose_radius": 3.2, "tower": 16.0, "spire": 0.0}
+		},
+		{
+			"id": "turanga",
+			"names": ["Tūranga", "Turanga", "Christchurch Central Library"],
+			"style": "glass_fins",
+			"lat": -43.53000, "lon": 172.63694, "radius": 50,
+			"params": {"height": 23.0, "fin": "#b98f4d", "fin_gap": 1.3}
+		},
+		{
+			"id": "cardboard_cathedral",
+			"names": ["Transitional Cathedral", "Cardboard Cathedral"],
+			"style": "a_frame",
+			"lat": -43.532250, "lon": 172.642861, "radius": 40,
+			"params": {"wall": 3.0, "rise": 18.0}
+		},
+		{
+			"id": "town_hall",
+			"names": ["Christchurch Town Hall", "Town Hall"],
+			"style": "brutalist",
+			"lat": -43.52695, "lon": 172.63549, "radius": 60,
+			"params": {"height": 11.0, "tall": 9.0, "set_back": 7.0, "concrete": "#a8a49c"}
+		},
+		{
+			"id": "arts_centre",
+			"names": ["Arts Centre", "The Arts Centre of Christchurch"],
+			"style": "gothic",
+			"mode": "area",
+			"lat": -43.53148, "lon": 172.62823, "radius": 110, "min_area": 120,
+			"params": {"height": 9.0, "rise": 5.5, "stone": "#7d8590", "trim": "#d6cfba", "roof": "#3b4046",
+				"rose": 0, "tower": 0.0}
+		},
+		{
+			"id": "canterbury_museum",
+			"names": ["Canterbury Museum"],
+			"style": "gothic",
+			"params": {"height": 11.0, "rise": 5.0, "stone": "#9a8f7a", "trim": "#d9d0b8", "roof": "#4a4d50",
+				"rose": 0}
+		},
+		{
+			"id": "riccarton_house",
+			"names": ["Riccarton House"],
+			"style": "weatherboard",
+			"params": {"height": 7.2, "wall": "#f0ecdc", "roof": "#66503c"}
+		},
+		{
+			"id": "bridge_of_remembrance",
+			"names": ["Bridge of Remembrance"],
+			"style": "monument",
+			"lat": -43.53306, "lon": 172.63333, "heading": 90,
+			"params": {"span": 11.0, "depth": 6.0, "pier": 4.2, "height": 13.0, "opening": 6.8, "stone": "#d4c9b2"}
+		}
+	]
+}

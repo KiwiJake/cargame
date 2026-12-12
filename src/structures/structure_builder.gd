@@ -33,6 +33,9 @@ const PIER_SPACING := 20.0
 ## Height inside a tunnel, and the wall gap beside the road.
 const HEADROOM := 5.2
 const TUNNEL_SIDE := 0.6
+## The straight part of a tunnel wall; the arched roof rises from there to HEADROOM.
+const WALL_HEIGHT := 3.4
+const ARCH_STEPS := 8
 ## The terrain shader accepts at most this many openings per cell.
 const MAX_CUTS := 32
 const CONCRETE := Color(0.62, 0.61, 0.58, 0.0)
@@ -98,7 +101,9 @@ static func split(roads: Array) -> Array:
 ## the ground, which the elevation data is too coarse to show. For a bridge that crosses
 ## a road, this turns the nearby stretch of the joining roads into ramps of the bridge.
 ## Ramps stop at the first junction. Returns [ordinary, special] like split().
-static func add_ramps(ordinary: Array, special: Array, local) -> Array:
+## "rail" is the railway's ground track ({ "points", "width" } like road ways): a bridge over it
+## is raised and given ramps just as over a road.
+static func add_ramps(ordinary: Array, special: Array, local, rail: Array = []) -> Array:
 	var roads: Array = ordinary.duplicate()
 	var raised: Array = special.duplicate()
 	var users: Dictionary = {}  # node id -> indices into "roads"
@@ -116,6 +121,10 @@ static func add_ramps(ordinary: Array, special: Array, local) -> Array:
 			continue
 		for i in range(1, ids.size()):
 			_file(lines, points[i - 1], points[i], [points[i - 1], points[i]])
+	for track in rail:
+		var along: PackedVector2Array = track["points"]
+		for i in range(1, along.size()):
+			_file(lines, along[i - 1], along[i], [along[i - 1], along[i]])
 	var bridges: Array = []
 	for feature in special:
 		if not is_tunnel(feature["kind"], feature["tags"]):
@@ -228,6 +237,38 @@ static func add_ramps(ordinary: Array, special: Array, local) -> Array:
 	return [kept, raised]
 
 
+## The first and last "reach" metres of each tunnel, as ways, for buildings to open a passage
+## where a tunnel mouth lies inside one. (Further in, the tunnel is under a hill and must not
+## put holes in the houses above it.)
+static func portal_ways(special: Array, local, reach := 60.0) -> Array:
+	var found: Array = []
+	for feature in special:
+		if not is_tunnel(feature["kind"], feature["tags"]):
+			continue
+		var points := _points_of(feature, local)
+		if points.size() < 2:
+			continue
+		var width: float = Rules.width_for(feature["kind"], feature["tags"])
+		for backwards in [false, true]:
+			var line := PackedVector2Array()
+			var travelled := 0.0
+			var count := points.size()
+			for k in count:
+				var at := points[count - 1 - k] if backwards else points[k]
+				if k > 0:
+					var before := points[count - k] if backwards else points[k - 1]
+					var step := before.distance_to(at)
+					if travelled + step > reach:
+						line.append(before.lerp(at, (reach - travelled) / maxf(step, 0.0001)))
+						break
+					travelled += step
+				line.append(at)
+			if line.size() >= 2:
+				found.append({"points": line, "kind": feature["kind"], "tags": feature["tags"],
+					"width": width, "name": feature["name"]})
+	return found
+
+
 static func _points_of(feature: Dictionary, local) -> PackedVector2Array:
 	var coords: PackedFloat64Array = feature["coords"]
 	var points := PackedVector2Array()
@@ -274,7 +315,15 @@ static func _crossing(p: Vector2, q: Vector2, a: Vector2, b: Vector2):
 
 ## "terrain" is the cell's HeightGrid, already levelled for the ordinary roads.
 ## Only pieces centred inside "bounds" are drawn.
-func build(special: Array, ordinary: Array, local, terrain, bounds: Rect2) -> void:
+## "rail" is the railway's ground track, which a bridge has to clear like a road.
+func build(special: Array, ordinary: Array, local, terrain, bounds: Rect2,
+		rail: Array = []) -> void:
+	for track in rail:
+		var along: PackedVector2Array = track["points"]
+		for i in range(1, along.size()):
+			_ground_lines.append([along[i - 1], along[i], float(track["width"]) * 0.5])
+			_file(_under, along[i - 1], along[i],
+				[along[i - 1], along[i], float(track["width"]) * 0.5, NAN])
 	for way in ordinary:
 		var points: PackedVector2Array = way["points"]
 		for i in range(1, points.size()):
@@ -764,7 +813,7 @@ func _tunnel_piece(a: Vector3, b: Vector3, half: float, along: float, terrain) -
 	road.append_array(_quad_strip(a, b, half + TUNNEL_SIDE, 0.02))
 	var side := _side(a, b) * (half + TUNNEL_SIDE)
 	var low := Vector3(0.0, -0.3, 0.0)
-	var high := Vector3(0.0, HEADROOM, 0.0)
+	var high := Vector3(0.0, WALL_HEIGHT, 0.0)
 	var far := along + a.distance_to(b)
 	for edge in [side, -side]:
 		# Never wall off a road that crosses at this level.
@@ -772,17 +821,29 @@ func _tunnel_piece(a: Vector3, b: Vector3, half: float, along: float, terrain) -
 			continue
 		var corners := [a + edge + low, b + edge + low, b + edge + high, a + edge + high]
 		var coords := [Vector2(along, -0.3), Vector2(far, -0.3),
-			Vector2(far, HEADROOM), Vector2(along, HEADROOM)]
+			Vector2(far, WALL_HEIGHT), Vector2(along, WALL_HEIGHT)]
 		for index in [0, 1, 2, 0, 2, 3]:
 			lining.append(corners[index])
 			lining_uvs.append(coords[index])
 			solid.append(corners[index])
-	var roof := [a - side + high, b - side + high, b + side + high, a + side + high]
-	var across := [Vector2(along, HEADROOM + 1.0), Vector2(far, HEADROOM + 1.0),
-		Vector2(far, HEADROOM + 2.0), Vector2(along, HEADROOM + 2.0)]
-	for index in [0, 1, 2, 0, 2, 3]:
-		lining.append(roof[index])
-		lining_uvs.append(across[index])
+	# The roof is an arch: it springs from the top of the walls and rises to the full headroom
+	# in the middle. The UV runs 6.2 to 7.2 across it, which the lining shader draws as roof,
+	# with the lamps along the middle.
+	var rise := HEADROOM - WALL_HEIGHT
+	for k in ARCH_STEPS:
+		var from_x := -1.0 + 2.0 * float(k) / ARCH_STEPS
+		var to_x := -1.0 + 2.0 * float(k + 1) / ARCH_STEPS
+		var from_up := Vector3(0.0, WALL_HEIGHT + rise * sqrt(maxf(1.0 - from_x * from_x, 0.0)), 0.0)
+		var to_up := Vector3(0.0, WALL_HEIGHT + rise * sqrt(maxf(1.0 - to_x * to_x, 0.0)), 0.0)
+		var panel := [a + side * from_x + from_up, b + side * from_x + from_up,
+			b + side * to_x + to_up, a + side * to_x + to_up]
+		var v_from := 6.2 + 0.5 * (from_x + 1.0)
+		var v_to := 6.2 + 0.5 * (to_x + 1.0)
+		var across := [Vector2(along, v_from), Vector2(far, v_from), Vector2(far, v_to),
+			Vector2(along, v_to)]
+		for index in [0, 1, 2, 0, 2, 3]:
+			lining.append(panel[index])
+			lining_uvs.append(across[index])
 
 
 ## A concrete frame around the entrance.

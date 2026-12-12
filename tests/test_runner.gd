@@ -40,8 +40,8 @@ const SCRIPTS := [
 	"res://src/lamps/lamp_planner.gd", "res://src/lamps/lamp_library.gd",
 	"res://src/fences/fence_planner.gd", "res://src/street/street_planner.gd",
 	"res://src/street/street_library.gd",
-	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd",
-	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd", "res://src/buildings/house_interior.gd",
+	"res://src/nature/overgrowth_planner.gd", "res://src/nature/overgrowth_meshes.gd", "res://src/nature/grass_field.gd",
+	"res://src/roads/street_edges.gd", "res://src/buildings/heritage_pub.gd", "res://src/landmarks/landmarks.gd", "res://src/landmarks/gothic.gd", "res://src/landmarks/glass_fins.gd", "res://src/landmarks/brutalist.gd", "res://src/landmarks/a_frame.gd", "res://src/landmarks/weatherboard.gd", "res://src/landmarks/monument.gd", "res://src/buildings/house_interior.gd",
 	"res://src/radio/radio_player.gd", "res://src/character/car_entry.gd", "res://src/vehicle/car_doors.gd", "res://src/vehicle/car_windows.gd", "res://src/radio/live_radio.gd", "res://src/radio/radio_display.gd", "res://src/radio/radio_screen.gd",
 	"res://src/rail/rail_network.gd", "res://src/rail/rail_importer.gd",
 	"res://src/rail/rail_planner.gd", "res://src/rail/rail_downloader.gd",
@@ -113,7 +113,7 @@ func _ready() -> void:
 				_test_modern_house_and_roads,
 				_test_photo_house, _test_climate,
 				_test_saved_places,
-				_test_street_edges, _test_heritage_pub, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest, _test_car_entry, _test_car_windows, _test_drift_physics, _test_rail]:
+				_test_street_edges, _test_heritage_pub, _test_landmarks, _test_level_roads, _test_radio, _test_gamepad, _test_live_radio, _test_road_crest, _test_car_entry, _test_car_windows, _test_drift_physics, _test_rail]:
 			var finished = test.call()
 			_check(typeof(finished) == TYPE_BOOL and finished, "%s ran to completion" % test.get_method())
 		# These need the physics engine to run, so they wait between steps.
@@ -178,6 +178,7 @@ func _test_rail() -> bool:
 	var network = importer.network
 	_check(network.ways.size() == 3, "rail: abandoned track is left out, repeated ways are not doubled")
 	importer.finish()
+	@warning_ignore("integer_division")
 	_check(network.edges.size() == 3 and network.node_xy.size() / 2 == 4,
 		"rail: the junction splits the ways into 3 pieces joined at 4 nodes")
 	_check(network.stations.size() == 3 and network.crossings.size() == 1 \
@@ -270,8 +271,8 @@ func _test_rail() -> bool:
 		and animated[0]["arms"].is_empty(),
 		"rail: a crossing with lights gets two groups of flashing lamps and no barrier arms")
 	# With a wide road across the track, the posts stand beside the road and not in it.
-	var spot_x := float(network.crossings[0]["x"]) - float(crossing_cell.x) * Network.CELL
-	var spot_y := float(network.crossings[0]["y"]) - float(crossing_cell.y) * Network.CELL
+	var spot_x: float = float(network.crossings[0]["x"]) - float(crossing_cell.x) * Network.CELL
+	var spot_y: float = float(network.crossings[0]["y"]) - float(crossing_cell.y) * Network.CELL
 	var road_planner = Planner.new()
 	road_planner.roads = [{"points": PackedVector2Array([Vector2(spot_x, spot_y - 80.0), Vector2(spot_x, spot_y + 80.0)]),
 		"width": 14.0}]
@@ -306,6 +307,23 @@ func _test_rail() -> bool:
 				wrong += 1
 		_check(points.size() > 300 and points.size() % 3 == 0, "rail: the '%s' model has triangles (%d)" % [kind, points.size()])
 		_check(wrong == 0, "rail: the '%s' model faces outwards (%d wrong)" % [kind, wrong])
+	# The engine's moving parts (turned and slid by the game) and its sounds.
+	var steam_spec := {"kind": "steam_loco", "length": 12.4, "width": 2.74, "height": 4.0}
+	var moving: Dictionary = Meshes.parts(steam_spec)
+	_check(moving.size() == 10, "rail: the engine has its 10 moving parts (%d)" % moving.size())
+	var parts_ok := true
+	for key in moving:
+		var pieces: PackedVector3Array = (moving[key] as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		parts_ok = parts_ok and pieces.size() >= 36 and pieces.size() % 3 == 0
+	_check(parts_ok, "rail: every moving part of the engine has triangles")
+	_check(not Meshes.rig(steam_spec).is_empty() and Meshes.rig({"kind": "wagon"}).is_empty(),
+		"rail: only a steam engine has a wheel and rod layout")
+	var Audio = load("res://src/rail/rail_audio.gd")
+	for sound in ["steam_chuff", "steam_whistle", "crossing_bell"]:
+		var loaded = Audio.stream(sound, sound != "steam_whistle")
+		_check(loaded != null and loaded.data.size() > 10000, "rail: the sound '%s' loads" % sound)
+	var chuff = Audio.stream("steam_chuff", true)
+	_check(chuff != null and chuff.loop_mode == AudioStreamWAV.LOOP_FORWARD, "rail: the chuffing sound loops")
 	var types_file := FileAccess.get_file_as_string("res://config/rail/trains.json")
 	var service_file := FileAccess.get_file_as_string("res://config/rail/services.json")
 	var types_json = JSON.parse_string(types_file)
@@ -614,6 +632,18 @@ func _test_street_life() -> bool:
 			lanes_clear = lanes_clear and absf(placed.origin.z - 500.0) > 4.0
 	_check(lanes_clear, "the driving lanes stay clear")
 	_check(load("res://src/nature/overgrowth_meshes.gd").make().size() == 4, "grass and shrub shapes are made")
+	# Field grass: with no ground to land on, none is planted and nothing breaks; the world
+	# moving shifts it along with the world.
+	var field = load("res://src/nature/grass_field.gd").new()
+	add_child(field)
+	field.tuft = load("res://src/nature/overgrowth_meshes.gd").make()["tuft"]
+	field.follow(Vector3(10.0, 0.0, 10.0))
+	field._physics_process(0.016)
+	_check(field._planted.is_empty(), "no grass is planted where there is no ground")
+	_check(field._multi != null and field._multi.instance_count == field.MAX_TUFTS, "the field has room for its tufts")
+	field.shifted(Vector3(200.0, 0.0, 0.0))
+	_check(is_equal_approx(field.position.x, -200.0), "field grass moves with the world")
+	field.queue_free()
 	var names: Array = []
 	for uniform in (load("res://src/nature/overgrowth.gdshader") as Shader).get_shader_uniform_list():
 		names.append(uniform["name"])
@@ -789,6 +819,35 @@ func _test_car_entry() -> bool:
 	person.reach_for(handle_point, 0.0)
 	_check(absf(person.torso.basis.get_euler().x) < 0.01, "the body straightens once the reach is over")
 	person.queue_free()
+	# The person walks with a gait that eases in, swings arms against legs and twists the body.
+	var walker_model = load("res://src/character/humanoid.gd").new()
+	add_child(walker_model)
+	walker_model.pose_walk(1.4, 0.016)
+	var first_step: float = absf(walker_model._thigh[0].basis.get_euler().x)
+	for frame in 60:
+		walker_model.pose_walk(1.4, 0.016)
+	_check(first_step < 0.2, "the first step is gentle: %.2f rad" % first_step)
+	var arm_swing: float = walker_model._upper[0].basis.get_euler().x
+	var leg_swing: float = walker_model._thigh[0].basis.get_euler().x
+	_check(arm_swing * leg_swing <= 0.0, "an arm swings against the leg on its side")
+	_check(absf(walker_model.hips.basis.get_euler().y) > 0.001 or absf(walker_model.torso.basis.get_euler().y) > 0.001,
+		"the hips and shoulders twist while walking")
+	walker_model.queue_free()
+	# A driver leans into a left turn (away from it, to the right), and rocks forward when braking.
+	var driver = load("res://src/character/humanoid.gd").new()
+	add_child(driver)
+	var seat_hands: Array[Vector3] = [Vector3(-0.2, 1.0, -0.4), Vector3(0.2, 1.0, -0.4)]
+	var seat_feet: Array[Vector3] = [Vector3(-0.1, 0.4, -0.7), Vector3(0.1, 0.4, -0.7)]
+	driver.sit(Vector3(0.0, 0.1, 0.0), seat_hands, seat_feet)
+	for frame in 90:
+		driver.drive(0.3, 12.0, 0.016)
+	_check(driver.torso.basis.y.x > 0.001, "the driver leans to the right in a left turn")
+	_check(driver.head.basis.get_euler().y > 0.05, "the driver looks into a left turn")
+	var upright: float = driver.torso.basis.get_euler().x
+	for frame in 30:
+		driver.drive(0.0, 12.0 - frame * 0.4, 0.016)
+	_check(driver.torso.basis.get_euler().x < upright, "the driver rocks forward when the car brakes")
+	driver.queue_free()
 	# A door built on a box-shaped body opens outward and shuts again.
 	var body := MeshInstance3D.new()
 	body.name = "BODY_shell_2"
@@ -964,6 +1023,75 @@ func _test_road_crest() -> bool:
 	return true
 
 
+## Roundabouts are level, roads end at the ground's own height, and only tunnel mouths open buildings.
+func _test_level_roads() -> bool:
+	var fake := GDScript.new()
+	fake.source_code = "extends RefCounted\nfunc height(lat, lon):\n\treturn 20.0 + 0.1 * lat + 0.5 * sin(lat * 0.2)\n"
+	fake.reload()
+	var terrain = load("res://src/terrain/height_grid.gd").new()
+	terrain.setup(fake.new(), func(p: Vector2) -> Array: return [p.y, p.x])
+	var ring := PackedVector2Array()
+	for k in 17:
+		var turn := TAU * float(k) / 16.0
+		ring.append(Vector2(300.0 + 15.0 * cos(turn), 500.0 + 15.0 * sin(turn)))
+	terrain.add_roads([
+		{"width": 7.0, "points": ring, "tags": {"junction": "roundabout"}},
+		{"width": 7.0, "points": PackedVector2Array([Vector2(300, 100), Vector2(300, 485)])}])
+	var low := INF
+	var high := -INF
+	for point in ring:
+		var h: float = terrain.road_height(point)
+		low = minf(low, h)
+		high = maxf(high, h)
+	_check(high - low < 0.25, "a roundabout is level: %.2f m between its highest and lowest" % (high - low))
+	var joined: float = terrain.road_height(Vector2(300, 485))
+	_check(absf(joined - terrain.road_height(Vector2(300, 500))) < 1.0,
+		"the road meets the roundabout at its height")
+	# A road ending on a slope keeps the ground's own height at its end.
+	var ending = load("res://src/terrain/height_grid.gd").new()
+	ending.setup(fake.new(), func(p: Vector2) -> Array: return [p.y, p.x])
+	ending.add_roads([{"width": 7.0, "points": PackedVector2Array([Vector2(300, 100), Vector2(300, 400)])}])
+	var expect := 20.0 + 0.1 * 400.0 + 0.5 * sin(400.0 * 0.2)
+	_check(absf(ending.road_height(Vector2(300, 400)) - expect) < 1.0,
+		"a road keeps the ground's height at its end: %.2f m, ground %.2f" % [ending.road_height(Vector2(300, 400)), expect])
+	var lumpy := GDScript.new()
+	lumpy.source_code = "extends RefCounted\nfunc height(lat, lon):\n\treturn 30.0 + 4.0 * sin(lon * 0.045) + 3.0 * sin(lat * 0.06)\n"
+	lumpy.reload()
+	var meet = load("res://src/terrain/height_grid.gd").new()
+	meet.setup(lumpy.new(), func(p: Vector2) -> Array: return [p.y, p.x])
+	meet.add_roads([
+		{"width": 7.0, "points": PackedVector2Array([Vector2(100, 500), Vector2(300, 500), Vector2(500, 500)])},
+		{"width": 7.0, "points": PackedVector2Array([Vector2(300, 500), Vector2(300, 900)])}])
+	var along_main: float = meet.road_height(Vector2(306, 500))
+	var along_side: float = meet.road_height(Vector2(300, 506))
+	_check(absf(along_main - along_side) < 0.6,
+		"roads that meet are at one height there: %.2f m and %.2f m" % [along_main, along_side])
+	var wall := GDScript.new()
+	wall.source_code = "extends RefCounted\nfunc height(lat, lon):\n\treturn 5.0 + 0.5 * lat\n"
+	wall.reload()
+	var steep = load("res://src/terrain/height_grid.gd").new()
+	steep.setup(wall.new(), func(p: Vector2) -> Array: return [p.y, p.x])
+	steep.add_roads([{"width": 7.0, "points": PackedVector2Array([Vector2(300, 100), Vector2(300, 700)])}])
+	var worst := 0.0
+	for z in range(200, 600, 10):
+		worst = maxf(worst, absf(steep.road_height(Vector2(300, z + 10)) - steep.road_height(Vector2(300, z))) / 10.0)
+	_check(worst < 0.18, "a road on a 50 percent hill is held to a believable grade: %.2f" % worst)
+	var planner = load("res://src/rail/rail_planner.gd")
+	_check(is_equal_approx(planner.tunnel_drop(10.0, 8.0, 200.0), 4.5), "a tunnel under shallow ground is lowered")
+	_check(planner.tunnel_drop(10.0, 8.0, 0.0) == 0.0, "a tunnel mouth stays at the ground")
+	_check(planner.tunnel_drop(40.0, 8.0, 200.0) == 0.0, "a tunnel deep in a hill is not moved")
+	var local := FlatFrame.new()
+	var tunnel := {"kind": "primary", "name": "Tunnel", "tags": {"tunnel": "yes"},
+		"coords": PackedFloat64Array([500, 100, 500, 300, 500, 500])}
+	var mouths: Array = load("res://src/structures/structure_builder.gd").portal_ways([tunnel], local, 60.0)
+	var reach_ok := mouths.size() == 2
+	for way in mouths:
+		var line: PackedVector2Array = way["points"]
+		reach_ok = reach_ok and line.size() >= 2 and absf(line[0].distance_to(line[line.size() - 1]) - 60.0) < 0.5
+	_check(reach_ok, "only the first and last 60 m of a tunnel open buildings")
+	return true
+
+
 ## Live radio helpers: station lists are filtered to playable MP3 streams, addresses are split
 ## correctly, and MP3 frames are found. (No internet is needed.)
 func _test_live_radio() -> bool:
@@ -1070,6 +1198,56 @@ func _test_heritage_pub() -> bool:
 	plain.set_roads(graph.ways)
 	plain.add(outline, {"building": "yes", "name": "Pub"}, 12, level)
 	_check(not plain.modern_ids.has(12), "an unchosen building stays ordinary")
+	return true
+
+
+## Famous buildings are found by name (accents ignored) or position, and every model draws.
+func _test_landmarks() -> bool:
+	var landmarks = load("res://src/landmarks/landmarks.gd")
+	_check(landmarks.normal("Tūranga") == "turanga", "macrons are ignored in names")
+	_check(landmarks.name_matches({"name": "ChristChurch Cathedral"}, ["Christ Church Cathedral",
+		"ChristChurch Cathedral"]), "a mapped name matches")
+	_check(not landmarks.name_matches({"name": "Church Hall"}, ["Cardboard Cathedral"]),
+		"another name does not match")
+	var entries: Array = landmarks.read()
+	_check(entries.size() >= 8, "the landmark file lists the places")
+	var every_style := true
+	for entry: Dictionary in entries:
+		every_style = every_style and landmarks.SCRIPTS.has(str(entry.get("style", "")))
+	_check(every_style, "each landmark names a model that exists")
+	var frame := FlatFrame.new()
+	var outlines: Array = []
+	var near := PackedVector2Array([Vector2(0, 0), Vector2(30, 0), Vector2(30, 20), Vector2(0, 20)])
+	var far := PackedVector2Array([Vector2(300, 0), Vector2(330, 0), Vector2(330, 20), Vector2(300, 20)])
+	outlines.append([near, Vector2(15, 10), {"id": 1, "tags": {"building": "yes"}}])
+	outlines.append([far, Vector2(315, 10), {"id": 2, "tags": {"building": "yes", "name": "Town Hall"}}])
+	var spot_entry := {"names": ["Town Hall"], "style": "brutalist", "lat": 0.0, "lon": 0.0, "radius": 40}
+	var found: Dictionary = landmarks.match_buildings(outlines, frame, Rect2(-500, -500, 1000, 1000),
+		[spot_entry])
+	_check(found.has(2) and not found.has(1), "the named building wins over the nearest one")
+	var unnamed: Dictionary = landmarks.match_buildings([outlines[0]], frame,
+		Rect2(-500, -500, 1000, 1000), [spot_entry])
+	_check(unnamed.has(1), "with no named building the one at the position is used")
+	var level := func(_point: Vector2) -> float: return 0.0
+	for entry: Dictionary in entries:
+		var style := str(entry["style"])
+		var builder = load("res://src/buildings/building_builder.gd").new()
+		if style == "monument":
+			builder.add_monument(entry, Vector2(0, 0), 90.0, level)
+		else:
+			var wide := PackedVector2Array([Vector2(0, 0), Vector2(40, 0), Vector2(40, 22), Vector2(0, 22)])
+			var bent := PackedVector2Array([Vector2(0, 0), Vector2(40, 0), Vector2(40, 10), Vector2(20, 10),
+				Vector2(20, 24), Vector2(0, 24)])
+			builder.add(wide, {"building": "yes"}, 5, level, false, Vector2.INF, "maple_place", entry)
+			builder.add(bent, {"building": "yes"}, 6, level, false, Vector2.INF, "maple_place", entry)
+		_check(builder.count >= 1 and builder.vertices.size() > 100,
+			"%s is drawn" % str(entry["id"]))
+		var tidy: bool = builder.vertices.size() % 3 == 0 and builder.normals.size() == builder.vertices.size()
+		_check(tidy, "%s makes whole triangles" % str(entry["id"]))
+		var in_range := true
+		for v in builder.vertices:
+			in_range = in_range and v.y > -1.0 and v.y < 90.0
+		_check(in_range, "%s stays within a sane height" % str(entry["id"]))
 	return true
 
 
@@ -2087,6 +2265,28 @@ func _test_structures() -> bool:
 			lowest_over = minf(lowest_over, vertex.y)
 	_check(lowest_over - script.DECK_THICKNESS > 4.0,
 		"a car fits under a bridge: %.1f m" % lowest_over)
+
+	# A bridge over a railway line is raised, with ramps, and has its rail where the track is clear.
+	var rail_roads := [
+		_road("residential", [1, 2], [Vector2(-100, 0), Vector2(0, 0)]),
+		_road("residential", [2, 3], [Vector2(0, 0), Vector2(60, 0)], {"bridge": "yes"}),
+		_road("residential", [3, 4], [Vector2(60, 0), Vector2(200, 0)]),
+	]
+	var track: Array = [{"points": PackedVector2Array([Vector2(30, -80), Vector2(30, 80)]), "width": 6.0}]
+	var rail_split: Array = script.split(rail_roads)
+	rail_split = script.add_ramps(rail_split[0], rail_split[1], FlatFrame.new(), track)
+	_check(rail_split[1].size() == 3, "ramps are added to a bridge over a railway")
+	var rail_ground = graph_script.new()
+	rail_ground.build(rail_split[0], FlatFrame.new())
+	var rail_over = script.new()
+	rail_over.build(rail_split[1], rail_ground.ways, FlatFrame.new(), FakeTerrain.new(),
+		Rect2(-500, -500, 1000, 1000), track)
+	var lowest_rail := INF
+	for vertex in rail_over.road:
+		if absf(vertex.x - 30.0) < 5.0:
+			lowest_rail = minf(lowest_rail, vertex.y)
+	_check(lowest_rail - script.DECK_THICKNESS > 4.0,
+		"a train fits under a road bridge: %.1f m" % lowest_rail)
 
 	var tunnel = built[1][0]
 	var floor_level: bool = not tunnel.road.is_empty()

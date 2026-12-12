@@ -30,6 +30,20 @@ const RIM_TUBE := 0.018
 ## The wrist of a gripping hand, from the point it holds: outwards, towards the thumb, and
 ## towards the driver.
 const WRIST := Vector3(0.036, -0.030, 0.060)
+## The dark jacket and the yellow of its stripes (the same yellow as the steering wheel badge).
+const JACKET := Color(0.075, 0.085, 0.105)
+const ACCENT := Color(0.90, 0.68, 0.10)
+## True draws the person as a chunky, flat-coloured adventurer built from boxes. False (the
+## default now) gives the smooth Blender person dressed as the same adventurer: blue tunic, belt
+## and buckle, brown trousers, boots and leather bracers.
+const BLOCKY := false
+const TUNIC := Color(0.17, 0.38, 0.70)
+const BLOCKY_SKIN := Color(0.86, 0.66, 0.50)
+const BLOCKY_HAIR := Color(0.32, 0.18, 0.07)
+const BLOCKY_TROUSERS := Color(0.36, 0.26, 0.15)
+const BLOCKY_BOOTS := Color(0.16, 0.10, 0.06)
+const BLOCKY_BELT := Color(0.24, 0.14, 0.07)
+const GOLD := Color(0.95, 0.78, 0.20)
 
 var hips: Node3D
 var torso: Node3D
@@ -44,8 +58,21 @@ var _reach_amount := 0.0
 var _seat_root := Vector3.ZERO
 var _grip_hands: Array[MeshInstance3D] = []  # Curled hands, made when first holding a wheel.
 var _cockpit_hidden: Array[Node3D] = []  # Hidden when seen from the driver's own eyes.
+var _smooth_speed := 0.0  # Walking speed, eased, so the stride starts and stops gently.
+var _stride := 0.0  # How much of a full stride the legs and arms are making, 0 to 1.
+var _clock := 0.0  # Runs on always: drives the breathing and the glances while standing.
+var _drive_ready := false  # False until drive() has seen the car's speed once.
+var _last_speed := 0.0
+var _push := 0.0  # Eased forward push on the body: braking leans it forward, pulling away back.
+var _steer_eased := 0.0
+var _sway := 0.0  # Eased sideways lean in corners: positive is a left turn.
+var _hand_blocks: Array[Node3D] = []  # The blocky hands, hidden once the wrist is on a wheel.
 var _skin: StandardMaterial3D
 var _shirt: StandardMaterial3D
+var _glove: StandardMaterial3D
+var _accent: StandardMaterial3D
+var _metal: StandardMaterial3D
+var _lens: StandardMaterial3D
 var _trousers: StandardMaterial3D
 var _shoes: StandardMaterial3D
 var _hair: StandardMaterial3D
@@ -53,12 +80,32 @@ var _hair: StandardMaterial3D
 
 func _init() -> void:
 	_skin = _material(Color(0.78, 0.60, 0.48))
-	_shirt = _material(Color(0.16, 0.30, 0.46))
-	_trousers = _material(Color(0.14, 0.14, 0.18))
-	_shoes = _material(Color(0.07, 0.07, 0.08))
-	_hair = _material(Color(0.10, 0.07, 0.05))
+	_shirt = _material(TUNIC)
+	_shirt.roughness = 0.8
+	_glove = _material(Color(0.045, 0.045, 0.05))
+	_glove.roughness = 0.5
+	_accent = _material(ACCENT)
+	_accent.roughness = 0.5
+	_metal = _material(Color(0.55, 0.56, 0.60))
+	_metal.metallic = 0.8
+	_metal.roughness = 0.35
+	_lens = _material(Color(0.02, 0.02, 0.025))
+	_lens.metallic = 0.6
+	_lens.roughness = 0.12
+	_trousers = _material(BLOCKY_TROUSERS)
+	_shoes = _material(BLOCKY_BOOTS)
+	_hair = _material(BLOCKY_HAIR)
+	if BLOCKY:
+		_skin = _material(BLOCKY_SKIN)
+		_shirt = _material(TUNIC)
+		_trousers = _material(BLOCKY_TROUSERS)
+		_shoes = _material(BLOCKY_BOOTS)
+		_hair = _material(BLOCKY_HAIR)
+		_build_blocky()
+		return
 	_build()
 	_dress()
+	_accessorize()
 
 
 static func _material(colour: Color) -> StandardMaterial3D:
@@ -119,6 +166,63 @@ func _build() -> void:
 		_shin.append(shin)
 
 
+## The chunky adventurer: everything is a flat-coloured box. Same joints as _build().
+func _build_blocky() -> void:
+	var belt := _material(BLOCKY_BELT)
+	var gold := _material(GOLD)
+	var eye := _material(Color(0.05, 0.04, 0.04))
+	var mouth := _material(Color(0.55, 0.25, 0.22))
+	hips = Node3D.new()
+	hips.position = Vector3(0.0, HIP_HEIGHT, 0.0)
+	add_child(hips)
+	_box(hips, Vector3(0.36, 0.20, 0.22), Vector3.ZERO, _trousers)
+	torso = Node3D.new()
+	hips.add_child(torso)
+	_box(torso, Vector3(0.40, 0.54, 0.24), Vector3(0.0, 0.30, 0.0), _shirt)
+	_box(torso, Vector3(0.42, 0.07, 0.26), Vector3(0.0, 0.07, 0.0), belt)
+	_box(torso, Vector3(0.075, 0.06, 0.012), Vector3(0.0, 0.07, -0.132), gold)
+	_box(torso, Vector3(0.20, 0.03, 0.25), Vector3(0.0, 0.565, 0.0), gold)  # Collar trim.
+	var neck := _box(torso, Vector3(0.09, 0.10, 0.09), Vector3(0.0, 0.62, 0.0), _skin)
+	_cockpit_hidden.append(neck)
+	head = Node3D.new()
+	head.position = Vector3(0.0, 0.72, 0.0)
+	torso.add_child(head)
+	_cockpit_hidden.append(head)
+	_box(head, Vector3(0.20, 0.23, 0.21), Vector3.ZERO, _skin)
+	_box(head, Vector3(0.215, 0.075, 0.225), Vector3(0.0, 0.12, 0.0), _hair)  # Hair on top.
+	_box(head, Vector3(0.215, 0.20, 0.07), Vector3(0.0, 0.03, 0.095), _hair)  # And down the back.
+	_box(head, Vector3(0.215, 0.05, 0.03), Vector3(0.0, 0.085, -0.095), _hair)  # And a fringe.
+	_box(head, Vector3(0.04, 0.05, 0.04), Vector3(0.0, -0.025, -0.125), _skin)  # Nose.
+	_box(head, Vector3(0.035, 0.03, 0.012), Vector3(-0.05, 0.02, -0.108), eye)
+	_box(head, Vector3(0.035, 0.03, 0.012), Vector3(0.05, 0.02, -0.108), eye)
+	_box(head, Vector3(0.07, 0.014, 0.012), Vector3(0.0, -0.075, -0.108), mouth)
+	for side in [-1, 1]:
+		var upper := Node3D.new()
+		upper.position = Vector3(side * SHOULDER_WIDTH, SHOULDER_HEIGHT, 0.0)
+		torso.add_child(upper)
+		_box(upper, Vector3(0.12, 0.12, 0.12), Vector3.ZERO, _shirt)  # Shoulder.
+		_box(upper, Vector3(0.115, UPPER_ARM, 0.115), Vector3(0.0, -UPPER_ARM * 0.5, 0.0), _shirt)
+		var fore := Node3D.new()
+		fore.position = Vector3(0.0, -UPPER_ARM, 0.0)
+		upper.add_child(fore)
+		_box(fore, Vector3(0.095, FOREARM, 0.095), Vector3(0.0, -FOREARM * 0.5, 0.0), _skin)
+		_hand_blocks.append(_box(fore, Vector3(0.085, 0.10, 0.055), Vector3(0.0, -FOREARM - 0.03, 0.0), _skin))
+		_upper.append(upper)
+		_fore.append(fore)
+		var thigh := Node3D.new()
+		thigh.position = Vector3(side * HIP_WIDTH, -0.04, 0.0)
+		hips.add_child(thigh)
+		_box(thigh, Vector3(0.15, THIGH, 0.16), Vector3(0.0, -THIGH * 0.5, 0.0), _trousers)
+		var shin := Node3D.new()
+		shin.position = Vector3(0.0, -THIGH, 0.0)
+		thigh.add_child(shin)
+		_box(shin, Vector3(0.13, SHIN, 0.14), Vector3(0.0, -SHIN * 0.5, 0.0), _trousers)
+		_box(shin, Vector3(0.14, 0.12, 0.15), Vector3(0.0, -SHIN + 0.05, 0.0), _shoes)  # Boot shaft.
+		_box(shin, Vector3(0.14, 0.07, 0.27), Vector3(0.0, -SHIN - 0.015, -0.06), _shoes)
+		_thigh.append(thigh)
+		_shin.append(shin)
+
+
 ## Swaps the plain shapes for the Blender body parts, when that file exists and has every part.
 ## Each part is built round its own joint, so it simply hangs on the matching joint.
 func _dress() -> void:
@@ -150,7 +254,10 @@ func _dress() -> void:
 		# inside the head sees through it instead of the inside of the skin.
 		for surface in copy.mesh.get_surface_count():
 			var material := copy.mesh.surface_get_material(surface)
-			if material is BaseMaterial3D:
+			var swap: Material = _costume(material)
+			if swap != null:
+				copy.set_surface_override_material(surface, swap)
+			elif material is BaseMaterial3D:
 				var one_sided: BaseMaterial3D = material.duplicate()
 				one_sided.cull_mode = BaseMaterial3D.CULL_BACK
 				copy.set_surface_override_material(surface, one_sided)
@@ -158,6 +265,57 @@ func _dress() -> void:
 		if part == "neck":
 			_cockpit_hidden.append(copy)
 	model.free()
+
+
+## The costume's material for one of the Blender model's materials, or null to keep it.
+func _costume(material: Material) -> Material:
+	if material == null:
+		return null
+	match material.resource_name:
+		"shirt":
+			return _shirt
+		"trousers":
+			return _trousers
+		"shoes":
+			return _shoes
+		"hair":
+			return _hair
+	return null
+
+
+## Things that make him look the part: a jacket collar and zip, sleeves with yellow stripes down
+## to leather driving gloves, and sunglasses. Added after the body, so they show on either person.
+func _accessorize() -> void:
+	var belt := _material(BLOCKY_BELT)
+	var gold := _material(GOLD)
+	gold.metallic = 0.7
+	gold.roughness = 0.35
+	var collar := _cylinder(torso, 0.072, 0.096, 0.07, Vector3(0.0, 0.585, 0.0), _shirt)
+	_cockpit_hidden.append(collar)
+	_cockpit_hidden.append(_cylinder(torso, 0.074, 0.098, 0.016, Vector3(0.0, 0.612, 0.0), gold))
+	# A leather belt round the waist with a gold buckle.
+	_box(torso, Vector3(0.415, 0.065, 0.25), Vector3(0.0, 0.075, 0.0), belt)
+	_box(torso, Vector3(0.07, 0.055, 0.012), Vector3(0.0, 0.075, -0.128), gold)
+	for i in 2:
+		# A leather bracer on each forearm, with a gold edge.
+		_cylinder(_fore[i], 0.050, 0.046, 0.085, Vector3(0.0, -0.195, 0.0), belt)
+		_cylinder(_fore[i], 0.0505, 0.0505, 0.012, Vector3(0.0, -0.1525, 0.0), gold)
+
+
+func _cylinder(parent: Node3D, top: float, bottom: float, height: float, at: Vector3,
+		material: Material) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top
+	mesh.bottom_radius = bottom
+	mesh.height = height
+	mesh.radial_segments = 20
+	mesh.rings = 1
+	var instance := MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = material
+	instance.position = at
+	parent.add_child(instance)
+	return instance
 
 
 ## A capsule hanging from the node's origin, "length" long.
@@ -196,22 +354,48 @@ func _sphere(parent: Node3D, radius: float, at: Vector3, material: Material,
 	parent.add_child(instance)
 
 
-## Walking or running on the spot at "speed" metres per second, 0 for standing.
+## Walking or running on the spot at "speed" metres per second, 0 for standing. The stride eases
+## in and out. Walking swings the arms against the legs, twists the shoulders against the hips,
+## rocks the weight from foot to foot and keeps the head level; running leans forward; standing
+## breathes, shifts its weight and glances about.
 func pose_walk(speed: float, delta: float, airborne := false) -> void:
-	var amount := clampf(speed / 1.6, 0.0, 1.0) * 0.55 + clampf((speed - 1.6) / 3.0, 0.0, 1.0) * 0.45
-	if speed > 0.1:
-		_phase += delta * (2.0 + speed * 1.35)
+	_clock += delta
+	var ease_in := 1.0 - exp(-delta * 9.0)
+	_smooth_speed = lerpf(_smooth_speed, speed, ease_in)
+	var target := clampf(speed / 1.6, 0.0, 1.0) * 0.55 + clampf((speed - 1.6) / 3.0, 0.0, 1.0) * 0.45
 	if airborne:
-		amount = 0.35
+		target = 0.35
+	_stride = lerpf(_stride, target, ease_in)
+	var amount := _stride
+	if amount > 0.03:
+		_phase += delta * (2.0 + _smooth_speed * 1.35)
+	var idle := 1.0 - clampf(amount * 4.0, 0.0, 1.0)
+	var run := clampf((_smooth_speed - 2.5) / 3.0, 0.0, 1.0)
+	var wave_main := sin(_phase)
 	for i in 2:
 		var wave := sin(_phase + i * PI)
 		_thigh[i].basis = Basis(Vector3.RIGHT, wave * amount * 0.8)
 		var bend := maxf(0.0, cos(_phase + i * PI + 0.6)) * amount * 1.1
 		_shin[i].basis = Basis(Vector3.RIGHT, -bend)
-		_upper[i].basis = Basis(Vector3.RIGHT, -wave * amount * 0.7)
-		_fore[i].basis = Basis(Vector3.RIGHT, 0.25 + amount * 0.6)
-	torso.basis = Basis(Vector3.RIGHT, -amount * 0.12)
-	hips.position.y = HIP_HEIGHT - absf(sin(_phase)) * 0.03 * amount
+		var swing := -wave * amount * (0.7 + run * 0.3)
+		# The elbow bends more as the arm comes forward, and a lot more when running.
+		_fore[i].basis = Basis(Vector3.RIGHT, 0.2 + amount * 0.45 + run * 0.6
+			+ maxf(0.0, swing) * 0.55)
+		# The arms hang a little out from the body.
+		_upper[i].basis = Basis(Vector3.BACK, (-0.05 if i == 0 else 0.05) * (1.0 + amount)) \
+			* Basis(Vector3.RIGHT, swing)
+	var forward_lean := amount * 0.06 + run * 0.14
+	var breathe := sin(_clock * 1.7) * 0.012 * idle
+	var twist := wave_main * amount * 0.2
+	torso.basis = Basis(Vector3.RIGHT, -forward_lean + breathe) * Basis(Vector3.UP, twist) \
+		* Basis(Vector3.BACK, wave_main * amount * 0.03 + sin(_clock * 0.45) * 0.012 * idle)
+	# The hips turn the other way to the shoulders, and the weight rocks onto the stepping foot.
+	hips.basis = Basis(Vector3.UP, -wave_main * amount * 0.1)
+	hips.position.x = wave_main * amount * 0.02 + sin(_clock * 0.45) * 0.012 * idle
+	hips.position.y = HIP_HEIGHT - absf(wave_main) * 0.035 * amount
+	# The head stays much more level than the body, and looks about a little when still.
+	head.basis = Basis(Vector3.UP, -twist * 0.8 + sin(_clock * 0.37) * 0.10 * idle) \
+		* Basis(Vector3.RIGHT, forward_lean * 0.6 + absf(wave_main) * 0.02 * amount)
 
 
 ## Reaches one arm out for a point in the world (a door handle), leaning towards it. "amount" is
@@ -229,7 +413,7 @@ func reach_for(world_point: Vector3, amount: float) -> void:
 	torso.basis = Basis(Vector3.RIGHT, -REACH_LEAN * amount) * torso.basis
 	var walk_upper := Quaternion(_upper[arm].basis.orthonormalized())
 	var walk_fore := Quaternion(_fore[arm].basis.orthonormalized())
-	var target: Vector3 = torso.basis.inverse() * (to_local(world_point) - hips.position)
+	var target: Vector3 = torso.basis.inverse() * (hips.basis.inverse() * (to_local(world_point) - hips.position))
 	var shoulder := Vector3(side * SHOULDER_WIDTH, SHOULDER_HEIGHT, 0.0)
 	_solve(_upper[arm], _fore[arm], shoulder, target, UPPER_ARM, FOREARM,
 		Vector3(side * 0.6, -1.0, 0.2))
@@ -252,6 +436,32 @@ func sit(root: Vector3, hands: Array[Vector3], feet: Array[Vector3]) -> void:
 		var foot: Vector3 = feet[i] - root - hips.position
 		_solve(_thigh[i], _shin[i], _thigh[i].position, foot, THIGH, SHIN,
 			Vector3(side * 0.15, 0.6, -1.0))
+
+
+## The driver moves with the car: leans into corners, rocks forward when braking and back when
+## pulling away, turns the shoulders a little with the wheel and looks into the bend. "steer" is
+## the front wheels' angle (positive left, as in car.gd) and "speed" is the car's speed along its
+## nose. Call it every frame, just before hold_wheel.
+func drive(steer: float, speed: float, delta: float) -> void:
+	if delta <= 0.0:
+		return
+	var push_now := 0.0
+	if _drive_ready:
+		push_now = clampf((speed - _last_speed) / delta / 6.0, -1.0, 1.0)
+	_drive_ready = true
+	_last_speed = speed
+	_push = lerpf(_push, push_now, 1.0 - exp(-delta * 3.0))
+	_steer_eased = lerpf(_steer_eased, steer, 1.0 - exp(-delta * 5.0))
+	var corner := clampf(_steer_eased * speed / 6.0, -1.0, 1.0)
+	_sway = lerpf(_sway, corner, 1.0 - exp(-delta * 3.0))
+	var look := clampf(_steer_eased * 3.0, -1.0, 1.0)
+	_clock += delta
+	var breathe := sin(_clock * 1.7) * 0.008
+	# Leaning towards the outside of the bend, like a real passenger being pushed sideways.
+	torso.basis = Basis(Vector3.RIGHT, SEAT_LEAN + _push * 0.07 + breathe) \
+		* Basis(Vector3.UP, _steer_eased * 0.18) * Basis(Vector3.BACK, -_sway * 0.08)
+	head.basis = Basis(Vector3.UP, look * 0.45) * Basis(Vector3.BACK, _sway * 0.07) \
+		* Basis(Vector3.RIGHT, -_push * 0.05 - SEAT_LEAN * 0.6)
 
 
 ## Puts the hands on the given points (in the car's space). Called again as the wheel turns.
@@ -298,7 +508,10 @@ func _on_rim(out: float, up: float, near: float, side: float) -> Vector3:
 func _make_grip_hands() -> void:
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
-		var skin: Material = _cut_off_hand(_fore[i])
+		var cut_skin: Material = _cut_off_hand(_fore[i])
+		var skin: Material = _skin if BLOCKY else cut_skin  # Bare hands in the skin of the arm.
+		if BLOCKY and i < _hand_blocks.size():
+			_hand_blocks[i].visible = false
 		var tool := SurfaceTool.new()
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var wide := Vector3(0.0, 1.0, 0.0)
@@ -368,7 +581,7 @@ func _cut_off_hand(fore: Node3D) -> Material:
 ## A rounded tube along "path", for a palm, finger or thumb. "sizes" are its half width (along
 ## "wide") and half thickness at each point.
 func _add_digit(tool: SurfaceTool, path: Array, sizes: Array, wide: Vector3) -> void:
-	const SIDES := 10
+	var sides := 4 if BLOCKY else 10
 	# A smaller ring and a point beyond each end round it off.
 	var points := path.duplicate()
 	var halves := sizes.duplicate()
@@ -386,8 +599,8 @@ func _add_digit(tool: SurfaceTool, path: Array, sizes: Array, wide: Vector3) -> 
 		var across := (wide - axis * wide.dot(axis)).normalized()
 		var over := axis.cross(across)
 		var ring := []
-		for i in SIDES:
-			var angle := TAU * i / SIDES
+		for i in sides:
+			var angle := TAU * i / sides
 			var offset: Vector3 = across * cos(angle) * halves[k].x + over * sin(angle) * halves[k].y
 			var normal: Vector3 = (across * cos(angle) / halves[k].x
 				+ over * sin(angle) / halves[k].y).normalized()
@@ -397,8 +610,8 @@ func _add_digit(tool: SurfaceTool, path: Array, sizes: Array, wide: Vector3) -> 
 	var end: int = points.size() - 1
 	var last_tip := [points[end] + tail * halves[end].y * 0.6, tail]
 
-	for i in SIDES:
-		var j := (i + 1) % SIDES
+	for i in sides:
+		var j := (i + 1) % sides
 		for k in end:
 			_add_face(tool, rings[k][i], rings[k + 1][i], rings[k + 1][j])
 			_add_face(tool, rings[k][i], rings[k + 1][j], rings[k][j])
@@ -409,6 +622,14 @@ func _add_digit(tool: SurfaceTool, path: Array, sizes: Array, wide: Vector3) -> 
 ## One triangle of [position, normal] corners, turned so that its outside is drawn.
 func _add_face(tool: SurfaceTool, a: Array, b: Array, c: Array) -> void:
 	var outward: Vector3 = a[1] + b[1] + c[1]
+	if BLOCKY:
+		# Flat-shaded: every corner takes the triangle's own direction.
+		var flat: Vector3 = (b[0] - a[0]).cross(c[0] - a[0]).normalized()
+		if flat.dot(outward) < 0.0:
+			flat = -flat
+		a = [a[0], flat]
+		b = [b[0], flat]
+		c = [c[0], flat]
 	# Godot draws the side from which the corners run clockwise.
 	if (b[0] - a[0]).cross(c[0] - a[0]).dot(outward) > 0.0:
 		var swap := b

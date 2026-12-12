@@ -9,6 +9,7 @@ const Pad = preload("res://src/input/gamepad.gd")
 const Tyre = preload("res://src/vehicle/tyre_model.gd")
 const Drivetrain = preload("res://src/vehicle/drivetrain.gd")
 const Visuals = preload("res://src/vehicle/car_visuals.gd")
+const TyreSmoke = preload("res://src/vehicle/tyre_smoke.gd")
 
 const LAYER_VEHICLE := 8
 const WHEEL_RAY_MASK := 3  # Road and ground.
@@ -67,6 +68,7 @@ var feedback := {"front_slip": 0.0, "rear_slip": 0.0, "steer_torque": 0.0, "bump
 var _kerb := 0.0
 var _road := 0.0
 var _visuals
+var _smoke
 
 
 func _ready() -> void:
@@ -96,6 +98,8 @@ func _ready() -> void:
 	_visuals = Visuals.new()
 	add_child(_visuals)
 	_visuals.build(spec)
+	_smoke = TyreSmoke.new()
+	add_child(_smoke)
 
 
 ## Positions the car on a road before it is added to the scene.
@@ -286,7 +290,7 @@ func _apply_wheel(index: int, up: Vector3, drive_torque: float, reflected: float
 	var radius: float = spec.wheel_radius
 	var front: bool = wheel["front"]
 	# Wheels that are driven also turn their share of the engine (seen through the gearbox).
-	var inertia: float = spec.wheel_inertia + reflected * _drive_weight(wheel)
+	var spin_inertia: float = spec.wheel_inertia + reflected * _drive_weight(wheel)
 	var omega: float = wheel["omega"]
 	wheel["usage"] = 0.0
 	wheel["load"] = 0.0
@@ -324,7 +328,7 @@ func _apply_wheel(index: int, up: Vector3, drive_torque: float, reflected: float
 			var v_side := velocity.dot(right)
 			var mass_share := load_force / GRAVITY
 			# The reduced mass of this tyre: how much it takes to change the slip in one step.
-			var spin_mass := inertia / (radius * radius)
+			var spin_mass := spin_inertia / (radius * radius)
 			var reduced := 1.0 / (1.0 / mass_share + 1.0 / spin_mass)
 			var floor_speed: float = Tyre.SLIP_FLOOR_SPEED
 			var slip_ratio := (omega * radius - v_long) / maxf(absf(v_long), floor_speed * 0.5)
@@ -349,7 +353,7 @@ func _apply_wheel(index: int, up: Vector3, drive_torque: float, reflected: float
 	else:
 		wheel["rising"] = 0.0
 	# The wheel itself: drive torque turns it, the road's push back slows it, the brake stops it.
-	omega += (drive_torque - tyre_force * radius) / inertia * delta
+	omega += (drive_torque - tyre_force * radius) / spin_inertia * delta
 	var brake_torque := 0.0
 	if input_handbrake and not front:
 		brake_torque = spec.handbrake_torque
@@ -357,7 +361,7 @@ func _apply_wheel(index: int, up: Vector3, drive_torque: float, reflected: float
 		var brake_share: float = spec.front_brake_share if front else 1.0 - spec.front_brake_share
 		brake_torque = spec.brake_force * brake * brake_share * 0.5 * radius
 	if brake_torque > 0.0:
-		omega -= signf(omega) * minf(brake_torque / inertia * delta, absf(omega))
+		omega -= signf(omega) * minf(brake_torque / spin_inertia * delta, absf(omega))
 	wheel["omega"] = omega
 
 
@@ -409,6 +413,7 @@ func _update_feedback(speed: float) -> void:
 	feedback["abs"] = at_limit if (_brake > 0.3 and absf(speed) > 3.0) else 0.0
 	feedback["limiter"] = drivetrain.limiter
 	feedback["drift_angle"] = rear_angle if absf(speed) > 4.0 else 0.0
+	_smoke.update(wheels, speed)
 
 
 func _velocity_at(point: Vector3) -> Vector3:

@@ -22,6 +22,9 @@ const WHEEL_X := 0.585
 const TYRE_HALF := 0.065
 ## How far the crank pins sit from the axle.
 const CRANK := 0.38
+## Connecting rod length, and the height of the crossheads (the cylinder centre line).
+const ROD_LENGTH := 2.3
+const CROSS_Y := 1.2
 
 
 func _make(spec: Dictionary) -> void:
@@ -35,6 +38,102 @@ func _make(spec: Dictionary) -> void:
 			_tender(length, green, red)
 		_:
 			_coach(spec)
+
+
+## Letters and figures, 5 pixels wide and 7 high, for the number and name plates.
+const FONT := {
+	"A": [".XXX.", "X...X", "X...X", "XXXXX", "X...X", "X...X", "X...X"],
+	"C": [".XXXX", "X....", "X....", "X....", "X....", "X....", ".XXXX"],
+	"E": ["XXXXX", "X....", "X....", "XXXX.", "X....", "X....", "XXXXX"],
+	"F": ["XXXXX", "X....", "X....", "XXXX.", "X....", "X....", "X...."],
+	"G": [".XXXX", "X....", "X....", "X..XX", "X...X", "X...X", ".XXXX"],
+	"I": ["XXXXX", "..X..", "..X..", "..X..", "..X..", "..X..", "XXXXX"],
+	"L": ["X....", "X....", "X....", "X....", "X....", "X....", "XXXXX"],
+	"M": ["X...X", "XX.XX", "X.X.X", "X.X.X", "X...X", "X...X", "X...X"],
+	"N": ["X...X", "XX..X", "X.X.X", "X..XX", "X...X", "X...X", "X...X"],
+	"O": [".XXX.", "X...X", "X...X", "X...X", "X...X", "X...X", ".XXX."],
+	"R": ["XXXX.", "X...X", "X...X", "XXXX.", "X.X..", "X..X.", "X...X"],
+	"S": [".XXXX", "X....", "X....", ".XXX.", "....X", "....X", "XXXX."],
+	"T": ["XXXXX", "..X..", "..X..", "..X..", "..X..", "..X..", "..X.."],
+	"Y": ["X...X", "X...X", ".X.X.", "..X..", "..X..", "..X..", "..X.."],
+	"0": [".XXX.", "X...X", "X..XX", "X.X.X", "XX..X", "X...X", ".XXX."],
+	"1": ["..X..", ".XX..", "..X..", "..X..", "..X..", "..X..", ".XXX."],
+	"3": ["XXXX.", "....X", "....X", ".XXX.", "....X", "....X", "XXXX."],
+	"6": [".XXX.", "X....", "X....", "XXXX.", "X...X", "X...X", ".XXX."],
+}
+
+
+## Writes text on the side of the car (plane x = x_abs, on the side -1 or +1), reading
+## towards the front as seen from outside. "z_low" is the end of the text with the smaller z,
+## "y_top" the top of the letters, "pixel" the size of one dot.
+func _text_side(text: String, side: float, z_low: float, y_top: float, pixel: float,
+		paint: Color, x_abs := 1.315) -> void:
+	var width := float(text.length()) * 6.0 * pixel - pixel
+	var start := z_low + width if side > 0.0 else z_low
+	var direction := -side
+	var x := side * x_abs
+	for i in text.length():
+		var glyph: Array = FONT.get(text[i], [])
+		for row in glyph.size():
+			var line: String = glyph[row]
+			for column in line.length():
+				if line[column] != "X":
+					continue
+				var z0 := start + direction * (float(i) * 6.0 + float(column)) * pixel
+				var z1 := z0 + direction * pixel
+				var y1 := y_top - float(row) * pixel
+				var y0 := y1 - pixel
+				_face(Vector3(x, y0, z0), Vector3(x, y1, z0), Vector3(x, y1, z1), Vector3(x, y0, z1),
+					Vector3(side, 0.0, 0.0), paint)
+
+
+## Writes text on a face looking towards the front (-Z), centred on x_centre.
+func _text_front(text: String, x_centre: float, y_top: float, z: float, pixel: float, paint: Color) -> void:
+	var width := float(text.length()) * 6.0 * pixel - pixel
+	for i in text.length():
+		var glyph: Array = FONT.get(text[i], [])
+		for row in glyph.size():
+			var line: String = glyph[row]
+			for column in line.length():
+				if line[column] != "X":
+					continue
+				# Seen from the front, the right-hand side of the reader is towards -X.
+				var x0 := x_centre + width * 0.5 - (float(i) * 6.0 + float(column)) * pixel
+				var x1 := x0 - pixel
+				var y1 := y_top - float(row) * pixel
+				var y0 := y1 - pixel
+				_face(Vector3(x0, y0, z), Vector3(x0, y1, z), Vector3(x1, y1, z), Vector3(x1, y0, z),
+					Vector3.FORWARD, paint)
+
+
+# ---------------------------------------------------------------- parts that move
+
+## Where the moving parts of the engine sit, for the game to turn and slide them.
+static func layout(length: float) -> Dictionary:
+	var f := -length * 0.5
+	return {"radius": 1.016, "crank": CRANK, "axle_y": 1.016, "axles": [f + 5.3, f + 7.55, f + 9.8],
+		"rod_length": ROD_LENGTH, "cross_y": CROSS_Y}
+
+
+## One moving part of the engine for one side (-1 left, +1 right): "wheel" (a driving wheel
+## about its own centre, with a short crank pin), "wheel_long" (the middle wheel, whose pin
+## carries the connecting rod), "coupling" (the rod joining the three pins, drawn where it
+## sits when the pins point forward), "rod" (the connecting rod, drawn from its pin backwards
+## along -Z), "cross" (the crosshead and piston rod, drawn at its own centre).
+func _make_part(part: String, side: float, length: float) -> void:
+	var f := -length * 0.5
+	match part:
+		"wheel", "wheel_long":
+			_wheel(side, 0.0, 0.0, 1.016, false, true, BLACK, 24)
+			var reach := 0.98 if part == "wheel_long" else 0.8
+			_tube(Vector3(0.0, 0.0, -CRANK), 0, side * 0.66, side * reach, 0.055, 0.055, SILVER, 8)
+		"coupling":
+			_bar(side * 0.69, side * 0.755, Vector2(1.016, f + 5.3 - CRANK), Vector2(1.016, f + 9.8 - CRANK), 0.1, SILVER)
+		"rod":
+			_bar(side * 0.92, side * 0.98, Vector2(0.0, 0.0), Vector2(0.0, -ROD_LENGTH), 0.11, SILVER)
+		"cross":
+			_bar(side * 0.9, side * 0.99, Vector2(0.0, -0.12), Vector2(0.0, 0.12), 0.2, STEEL)
+			_tube(Vector3(side * 0.95, 0.0, 0.0), 2, -1.25, 0.0, 0.035, 0.035, SILVER, 8)
 
 
 # ---------------------------------------------------------------- the engine
@@ -72,7 +171,8 @@ func _locomotive(length: float, green: Color, red: Color) -> void:
 		var angle := TAU * float(k) / 6.0
 		_tube(Vector3(0.82 * cos(angle), boiler_y + 0.82 * sin(angle), 0.0), 2, f + 0.12, f + 0.2,
 			0.05, 0.05, SILVER, 6)
-	_box(Vector3(-0.32, boiler_y + 0.5, f + 0.08), Vector3(0.32, boiler_y + 0.68, f + 0.14), CREAM)
+	_box(Vector3(-0.36, boiler_y + 0.46, f + 0.08), Vector3(0.36, boiler_y + 0.7, f + 0.14), BLACK * 0.6)
+	_text_front("60103", 0.0, boiler_y + 0.58, f + 0.075, 0.021, Color(0.96, 0.95, 0.9))
 	_box(Vector3(-0.08, boiler_y + 0.95, f + 0.6), Vector3(0.08, boiler_y + 1.1, f + 0.75), BLACK)
 	# Boiler barrel, firebox, bands.
 	_tube(Vector3(0.0, boiler_y, 0.0), 2, f + 2.35, f + 7.6, 0.92, 0.92, green, 24)
@@ -95,15 +195,9 @@ func _locomotive(length: float, green: Color, red: Color) -> void:
 		_tube(Vector3(side * 0.95, 1.2, 0.0), 2, f + 3.5, f + 4.3, 0.22, 0.22, BLACK, 14)
 		_tube(Vector3(side * 0.95, 1.2, 0.0), 2, f + 3.42, f + 3.5, 0.17, 0.17, SILVER, 14)
 		_tube(Vector3(side * 0.95, 1.2, 0.0), 2, f + 4.3, f + 4.45, 0.04, 0.04, SILVER, 6)
-	var drivers := [f + 5.3, f + 7.55, f + 9.8]
+	# The driving wheels, coupling rods, connecting rods and crossheads are not in this still
+	# model: they are separate parts (see _make_part) that the game turns and slides.
 	for side: float in [-1.0, 1.0]:
-		for z: float in drivers:
-			_wheel(side, 1.016, z, 1.016, false, true, BLACK, 24)
-			_tube(Vector3(0.0, 1.016, z - CRANK), 0, side * 0.66, side * 0.86, 0.055, 0.055, SILVER, 8)
-		# Coupling rods between the three driving wheels, connecting rod to the crosshead.
-		_bar(side * 0.69, side * 0.755, Vector2(1.016, drivers[0] - CRANK), Vector2(1.016, drivers[2] - CRANK), 0.1, SILVER)
-		_bar(side * 0.775, side * 0.84, Vector2(1.12, f + 4.5), Vector2(1.016, drivers[1] - CRANK), 0.11, SILVER)
-		_bar(side * 0.8, side * 0.86, Vector2(1.12, f + 4.3), Vector2(1.12, f + 4.9), 0.2, STEEL)
 		# Bogie wheels under the front, trailing wheel under the cab.
 		_wheel(side, 0.48, f + 1.3, 0.48, true, false, BLACK * 1.3, 16)
 		_wheel(side, 0.48, f + 2.9, 0.48, true, false, BLACK * 1.3, 16)
@@ -121,6 +215,10 @@ func _locomotive(length: float, green: Color, red: Color) -> void:
 		for span: Array in [[cab_front + 0.35, cab_front + 1.15], [cab_front + 1.5, cab_front + 2.3]]:
 			_face(Vector3(x, 2.85, span[0]), Vector3(x, 3.6, span[0]), Vector3(x, 3.6, span[1]),
 				Vector3(x, 2.85, span[1]), Vector3(side, 0.0, 0.0), WINDOWS)
+		# The engine number on the cab side, gold, and the name on a plate on the boiler.
+		_text_side("60103", side, cab_front + 0.45, 2.7, 0.04, BRASS * 1.15)
+		_box(Vector3(minf(side * 0.74, side * 0.95), 2.2, f + 2.55), Vector3(maxf(side * 0.74, side * 0.95), 2.62, f + 6.0), green * 0.6)
+		_text_side("FLYING SCOTSMAN", side, f + 2.7, 2.54, 0.036, BRASS * 1.15, 0.955)
 		# A cream line along the cab side.
 		_face(Vector3(x, 2.2, cab_front + 0.1), Vector3(x, 2.26, cab_front + 0.1), Vector3(x, 2.26, b - 0.1),
 			Vector3(x, 2.2, b - 0.1), Vector3(side, 0.0, 0.0), CREAM)
@@ -145,6 +243,7 @@ func _tender(length: float, green: Color, red: Color) -> void:
 		_tube(Vector3(side * 0.86, 1.14, 0.0), 2, b, b + 0.4, 0.09, 0.09, BLACK, 8)
 		_tube(Vector3(side * 0.86, 1.14, 0.0), 2, b + 0.4, b + 0.52, 0.2, 0.2, SILVER, 12)
 		var x := side * 1.31
+		_text_side("LNER", side, -0.8, 3.1, 0.07, CREAM, 1.315)
 		# A cream line and a dark panel line along the tank, and the three wheels each side.
 		_face(Vector3(x, 2.3, f + 0.3), Vector3(x, 2.36, f + 0.3), Vector3(x, 2.36, b - 0.3),
 			Vector3(x, 2.3, b - 0.3), Vector3(side, 0.0, 0.0), CREAM)

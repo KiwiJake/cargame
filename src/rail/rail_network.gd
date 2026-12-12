@@ -80,6 +80,7 @@ func build_graph() -> void:
 				counts[key] = int(counts.get(key, 0)) + 1
 	for w in ways.size():
 		var xy: PackedFloat64Array = ways[w]["xy"]
+		@warning_ignore("integer_division")
 		var count := xy.size() / 2
 		if count < 2:
 			continue
@@ -109,6 +110,7 @@ func _node(x: float, y: float) -> int:
 	var key := key_of(x, y)
 	if _node_of_key.has(key):
 		return _node_of_key[key]
+	@warning_ignore("integer_division")
 	var index := node_xy.size() / 2
 	_node_of_key[key] = index
 	node_xy.append(x)
@@ -272,6 +274,7 @@ func nearest(x: float, y: float, reach: float) -> Dictionary:
 					var gap := sqrt(px * px + py * py)
 					if gap < best_gap:
 						best_gap = gap
+						@warning_ignore("integer_division")
 						best = {"edge": number, "distance": cum[i / 2] + sqrt(length_sq) * t,
 							"gap": gap}
 	return best

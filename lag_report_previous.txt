@@ -1,4 +1,4 @@
-NZDriving lag report, started 2026-12-11 23:08:12
+NZDriving lag report, started 2026-12-13 11:57:46
 Godot 4.7.2-stable (official), run from the editor: true
 renderer forward_plus, driver vulkan
 graphics card NVIDIA GeForce RTX 2070 SUPER, API 1.4.357
@@ -7,3 +7,18 @@ processor AMD Ryzen 7 7800X3D 8-Core Processor
 screen 60 Hz, vsync mode 1, window (2560, 1369)
 ----- times are seconds since the start. The first few seconds are loading.
 [    1.50] !!!!! NOT RESPONDING: no new frame for 1.5 s, stopped in: starting
+[    5.01] !!!!! still not responding after 5 s, stopped in: starting
+[   12.07] the game window lost focus
+[   12.16] SLOW 12164 ms | game scripts: physics 8.5 ms (8 steps), frame 0.0 ms | drawing: cpu 0.0, setup 0.0, graphics card 0.0 ms | new shaders: mesh 18 | map building 0.0 ms | 0 km/h, 4 map cells, preparing a cell | mirrors on: true; map cell added (1577, -5173); map cell added (1576, -5173); map cell added (1577, -5172); map cell added (1576, -5172) | timed: world re-centred 0.0 ms; cell 1577,-5173 built right now (game waits) 6411.6 ms; ground picture 1.1 ms; map section added 2.1 ms; buildings picture 9.7 ms; fences 3.4 ms; medians and road signs 54.9 ms; roads 3.1 ms; roads 3.3 ms; cell 1576,-5173 built right now (game waits) 1806.4 ms; map section added 1.1 ms; trees 4.1 ms; medians and road signs 22.3 ms; cell 1577,-5172 built right now (game waits) 984.7 ms; medians and road signs 5.2 ms; roads 3.5 ms; cell 1576,-5172 built right now (game waits) 1757.4 ms; buildings picture 3.1 ms; medians and road signs 15.6 ms
+[   12.17] summary: 0 FPS, worst frame 12164 ms, 1 slow | 0 km/h, 4 map cells, preparing a cell | video memory 0 MB, draw calls 0
+[   12.28] responding again
+[   13.78] !!!!! NOT RESPONDING: no new frame for 1.6 s, stopped in: drawing (graphics driver)
+[   14.30] SLOW 2137 ms | game scripts: physics 99.9 ms (8 steps), frame 24.9 ms | drawing: cpu 0.0, setup 0.4, graphics card 0.0 ms | new shaders: surface 141, draw 45, canvas 5 | map building 20.7 ms | 1 km/h, 5 map cells, preparing a cell | map cell added (1577, -5174) | timed: download checks 5.7 ms; cell 1577,-5174 built in the background (since start) 2122.3 ms; ground picture 20.5 ms; map section added 20.7 ms; distant hills updated 2.0 ms
+[   14.34] SLOW 38 ms | game scripts: physics 14.0 ms (8 steps), frame 15.1 ms | drawing: cpu 1928.0, setup 0.3, graphics card 37.9 ms | new shaders: surface 6, draw 4 | map building 4.4 ms | 1 km/h, 5 map cells, preparing a cell | no events | timed: nothing
+[   14.53] responding again
+[   16.76] the game window has focus
+[   16.93] SLOW 38 ms | game scripts: physics 1.9 ms (4 steps), frame 0.5 ms | drawing: cpu 0.8, setup 0.1, graphics card 8.3 ms | new shaders: none | map building 0.0 ms | 0 km/h, 5 map cells, preparing a cell | no events | timed: nothing
+[   17.17] summary: 34 FPS, worst frame 2137 ms, 3 slow | 0 km/h, 5 map cells, preparing a cell | video memory 850 MB, draw calls 1976
+[   18.74] Esc pressed
+[   18.75]      paused: true
+[   21.05] game closed normally

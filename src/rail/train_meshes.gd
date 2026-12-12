@@ -28,11 +28,37 @@ static func build(spec: Dictionary) -> ArrayMesh:
 		# Steam engine, tender and old-fashioned coach: see steam_meshes.gd.
 		maker = load("res://src/rail/steam_meshes.gd").new()
 	maker._make(spec)
+	return maker._to_mesh()
+
+
+## The moving parts of a steam engine, as meshes: "wheel_-1", "wheel_1", "wheel_long_1",
+## "coupling_-1", "rod_1", "cross_1" and so on. Empty for every other kind of car.
+static func parts(spec: Dictionary) -> Dictionary:
+	var result := {}
+	if str(spec.get("kind", "")) != "steam_loco":
+		return result
+	var script = load("res://src/rail/steam_meshes.gd")
+	for side: float in [-1.0, 1.0]:
+		for part: String in ["wheel", "wheel_long", "coupling", "rod", "cross"]:
+			var maker = script.new()
+			maker._make_part(part, side, float(spec.get("length", 12.4)))
+			result["%s_%d" % [part, int(side)]] = maker._to_mesh()
+	return result
+
+
+## Where the moving parts of a steam engine sit: see steam_meshes.gd.
+static func rig(spec: Dictionary) -> Dictionary:
+	if str(spec.get("kind", "")) != "steam_loco":
+		return {}
+	return load("res://src/rail/steam_meshes.gd").layout(float(spec.get("length", 12.4)))
+
+
+func _to_mesh() -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = maker._vertices
-	arrays[Mesh.ARRAY_NORMAL] = maker._normals
-	arrays[Mesh.ARRAY_COLOR] = maker._colors
+	arrays[Mesh.ARRAY_VERTEX] = _vertices
+	arrays[Mesh.ARRAY_NORMAL] = _normals
+	arrays[Mesh.ARRAY_COLOR] = _colors
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
@@ -70,9 +96,9 @@ func _make(spec: Dictionary) -> void:
 			_box(Vector3(-half, 1.1, front), Vector3(half, 1.25, back), UNDERFRAME * 1.4)
 			match str(spec.get("load", "box")):
 				"container":
-					var parts := 2 if length > 16.0 else 1
-					var span := (length - 0.8) / float(parts)
-					for part in parts:
+					var boxes := 2 if length > 16.0 else 1
+					var span := (length - 0.8) / float(boxes)
+					for part in boxes:
 						var colour := CONTAINER_COLOURS[(int(spec.get("seed", 0)) + part) % CONTAINER_COLOURS.size()]
 						_box(Vector3(-half * 0.95, 1.25, front + 0.4 + span * part + 0.1),
 							Vector3(half * 0.95, 3.8, front + 0.4 + span * (part + 1) - 0.1), colour)

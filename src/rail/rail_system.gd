@@ -8,6 +8,8 @@ extends Node3D
 const Network = preload("res://src/rail/rail_network.gd")
 const Sim = preload("res://src/rail/train_sim.gd")
 const Meshes = preload("res://src/rail/train_meshes.gd")
+const RailAudio = preload("res://src/rail/rail_audio.gd")
+const SmokePuff = preload("res://src/effects/smoke_puff.gd")
 const Planner = preload("res://src/rail/rail_planner.gd")
 const Downloader = preload("res://src/rail/rail_downloader.gd")
 
@@ -44,7 +46,7 @@ var _running := false
 var _accumulator := 0.0
 var _views: Dictionary = {}  # train id -> Array of car bodies
 var _meshes: Dictionary = {}
-var _steam_mesh: Mesh
+var _part_meshes: Dictionary = {}
 var _material: StandardMaterial3D
 var _drawn := 0
 var _crossing_timer := 0.0
@@ -196,7 +198,29 @@ func _physics_process(delta: float) -> void:
 ## Switches the lights and barrier arms of the loaded level crossings on while a train is near.
 func _update_crossings() -> void:
 	for node: Node in get_tree().get_nodes_in_group("rail_crossings"):
-		node.set_active(sim.crossing_occupied(node.index, CROSSING_WARNING))
+		var was: bool = node.active
+		var now: bool = sim.crossing_occupied(node.index, CROSSING_WARNING)
+		node.set_active(now)
+		if now and not was:
+			_whistle_near(node.to_global(node.place))
+
+
+## A steam engine that is within half a kilometre of a crossing whose lights have just
+## started blows its whistle.
+func _whistle_near(point: Vector3) -> void:
+	for id in _views:
+		for body: Node3D in _views[id]:
+			var steam: Dictionary = body.get_meta("steam", {})
+			if steam.is_empty() or not body.visible:
+				continue
+			if body.global_position.distance_to(point) < 600.0:
+				_blow_whistle(steam)
+
+
+func _blow_whistle(steam: Dictionary) -> void:
+	var whistle: AudioStreamPlayer3D = steam.get("whistle")
+	if whistle != null and not whistle.playing:
+		whistle.play()
 
 
 # ---------------------------------------------------------------- drawing trains
@@ -204,6 +228,16 @@ func _update_crossings() -> void:
 func _world_xz(x: float, y: float) -> Vector2:
 	var origin: PackedFloat64Array = streamer.frame.origin_grid()
 	return Vector2(x - origin[0] - streamer.offset_x, y - origin[1] - streamer.offset_z)
+
+
+## True if a railway line is within "reach" metres of a world position (Vector2 of x and z).
+func near_track(point: Vector2, reach: float) -> bool:
+	if network == null or streamer == null or streamer.frame == null or network.is_empty():
+		return false
+	var origin: PackedFloat64Array = streamer.frame.origin_grid()
+	var x: float = point.x + origin[0] + streamer.offset_x
+	var y: float = point.y + origin[1] + streamer.offset_z
+	return not network.nearest(x, y, reach).is_empty()
 
 
 func _loaded(point: Vector2) -> bool:
@@ -227,8 +261,13 @@ func _rail_point(plan: Dictionary, s: float) -> Vector3:
 		var p0 := _world_xz(low[0], low[1])
 		var p1 := _world_xz(high[0], high[1])
 		if _loaded(p0) and _loaded(p1):
+			var surface := ground
 			ground = lerpf(streamer.ground_height(p0), streamer.ground_height(p1),
 				clampf(float(at[5]) / length, 0.0, 1.0))
+			if bool(way.get("tunnel", false)):
+				var along := clampf(float(at[5]), 0.0, length)
+				ground -= Planner.tunnel_drop(surface, ground,
+					minf(along, length - along))
 	return Vector3(point.x, ground + RAIL_TOP, point.y)
 
 
@@ -289,57 +328,143 @@ func _make_view(train) -> Array:
 		body.add_child(instance)
 		var smoke: Array = spec.get("smoke", [])
 		if smoke.size() == 3:
-			body.add_child(_steam_plume(Vector3(float(smoke[0]), float(smoke[1]), float(smoke[2]))))
+			var chimney := Vector3(float(smoke[0]), float(smoke[1]), float(smoke[2]))
+			body.add_child(_plume(chimney, "steam"))
+			body.add_child(_plume(chimney, "smoke"))
+			_add_steam_parts(body, str(car["car"]), spec, chimney)
+		var exhaust: Array = spec.get("exhaust", [])
+		if exhaust.size() == 3:
+			body.add_child(_plume(Vector3(float(exhaust[0]), float(exhaust[1]), float(exhaust[2])), "exhaust"))
 		body.visible = false
 		add_child(body)
 		bodies.append(body)
 	return bodies
 
 
-## Puffs of steam from a chimney: soft white balls that rise, swell and fade, left behind in
-## the air as the engine moves on.
-func _steam_plume(at: Vector3) -> CPUParticles3D:
-	if _steam_mesh == null:
-		var ball := SphereMesh.new()
-		ball.radius = 0.5
-		ball.height = 1.0
-		ball.radial_segments = 8
-		ball.rings = 4
-		var paint := StandardMaterial3D.new()
-		paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		paint.vertex_color_use_as_albedo = true
-		paint.albedo_color = Color(0.96, 0.96, 0.97)
-		ball.material = paint
-		_steam_mesh = ball
+## Puffs from a chimney or exhaust. Each is a billowing cloud of soft puffs (see
+## smoke_puff.gd): "amount" at a time living "life" seconds, growing from "start" to "grow"
+## metres across and rising at "rise" to "fast" m/s, as dense as "alpha". "dark" puffs get a
+## random grey from black to mid grey, so the cloud has patches.
+const PLUMES := {
+	# Steam: big and white, with the pale grey of a damp cloud.
+	"steam": {"tint": Color(0.97, 0.97, 0.98), "amount": 50, "life": 6.0, "alpha": 0.7, "rise": 2.0,
+		"fast": 3.5, "grow": 9.0, "start": 0.8, "dark": false},
+	# Coal smoke from a steam engine: dense black and grey, climbing and spreading wide.
+	"smoke": {"tint": Color(1.0, 1.0, 1.0), "amount": 64, "life": 9.0, "alpha": 0.9, "rise": 3.0,
+		"fast": 5.5, "grow": 13.0, "start": 1.1, "dark": true},
+	# A diesel's exhaust: thin grey-blue haze.
+	"exhaust": {"tint": Color(0.5, 0.52, 0.56), "amount": 20, "life": 3.0, "alpha": 0.35, "rise": 1.0,
+		"fast": 2.0, "grow": 2.6, "start": 0.3, "dark": false},
+}
+
+
+func _plume(at: Vector3, look: String) -> CPUParticles3D:
+	var recipe: Dictionary = PLUMES[look]
 	var plume := CPUParticles3D.new()
 	plume.position = at
-	plume.mesh = _steam_mesh
-	plume.amount = 36
-	plume.lifetime = 5.0
-	plume.local_coords = false
-	plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	plume.direction = Vector3.UP
-	plume.spread = 14.0
-	plume.initial_velocity_min = 2.0
-	plume.initial_velocity_max = 3.4
-	plume.gravity = Vector3(0.0, 0.5, 0.0)
-	plume.damping_min = 0.5
-	plume.damping_max = 0.8
-	plume.scale_amount_min = 0.7
-	plume.scale_amount_max = 1.1
-	var grow := Curve.new()
-	grow.add_point(Vector2(0.0, 0.35))
-	grow.add_point(Vector2(1.0, 3.6))
-	plume.scale_amount_curve = grow
-	var fade := Gradient.new()
-	fade.set_color(0, Color(1.0, 1.0, 1.0, 0.0))
-	fade.set_color(1, Color(0.9, 0.9, 0.92, 0.0))
-	fade.add_point(0.08, Color(1.0, 1.0, 1.0, 0.7))
-	fade.add_point(0.55, Color(0.93, 0.93, 0.95, 0.45))
-	plume.color_ramp = fade
+	SmokePuff.setup(plume, int(recipe["amount"]), float(recipe["life"]), float(recipe["start"]),
+		float(recipe["grow"]), float(recipe["rise"]), float(recipe["fast"]), float(recipe["alpha"]),
+		recipe["tint"])
+	if bool(recipe["dark"]):
+		var greys := Gradient.new()
+		greys.set_color(0, Color(0.05, 0.05, 0.055))
+		greys.set_color(1, Color(0.5, 0.5, 0.52))
+		plume.color_initial_ramp = greys
 	plume.emitting = true
 	return plume
+
+
+## The turning wheels, sliding rods and the sounds of a steam engine. Kept in the body's
+## "steam" meta for _animate_steam.
+func _add_steam_parts(body: Node3D, car_id: String, spec: Dictionary, chimney: Vector3) -> void:
+	var rig: Dictionary = Meshes.rig(spec)
+	if rig.is_empty():
+		return
+	if not _part_meshes.has(car_id):
+		_part_meshes[car_id] = Meshes.parts(spec)
+	var meshes: Dictionary = _part_meshes[car_id]
+	var steam := {"rig": rig, "wheels": [], "couplings": [], "rods": [], "crosses": [], "was_moving": false}
+	var axles: Array = rig["axles"]
+	for side: int in [-1, 1]:
+		for k in axles.size():
+			var node := _part_node(body, meshes["%s_%d" % ["wheel_long" if k == 1 else "wheel", side]])
+			node.position = Vector3(0.0, float(rig["axle_y"]), float(axles[k]))
+			steam["wheels"].append({"node": node, "side": side})
+		steam["couplings"].append({"node": _part_node(body, meshes["coupling_%d" % side]), "side": side})
+		steam["rods"].append({"node": _part_node(body, meshes["rod_%d" % side]), "side": side})
+		steam["crosses"].append({"node": _part_node(body, meshes["cross_%d" % side]), "side": side})
+	var chuff := RailAudio.player("steam_chuff", true, -8.0, 14.0, 1200.0)
+	if chuff != null:
+		chuff.position = chimney
+		body.add_child(chuff)
+		chuff.autoplay = true
+		steam["chuff"] = chuff
+	var whistle := RailAudio.player("steam_whistle", false, 2.0, 40.0, 2500.0)
+	if whistle != null:
+		whistle.position = chimney
+		body.add_child(whistle)
+		steam["whistle"] = whistle
+	body.set_meta("steam", steam)
+
+
+## An engine whose map has not loaded is not in a real place yet: keep it quiet.
+func _silence_steam(body: Node3D) -> void:
+	var steam: Dictionary = body.get_meta("steam", {})
+	var chuff: AudioStreamPlayer3D = steam.get("chuff")
+	if chuff != null:
+		chuff.volume_db = -80.0
+
+
+func _part_node(body: Node3D, mesh: ArrayMesh) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.material_override = _material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	body.add_child(node)
+	return node
+
+
+## Turns the driving wheels to match how far the engine has run and moves the rods with them.
+## The right-hand crank leads the left by a quarter turn, as on the real engine.
+func _animate_steam(steam: Dictionary, distance: float, speed: float) -> void:
+	var rig: Dictionary = steam["rig"]
+	var crank := float(rig["crank"])
+	var axle_y := float(rig["axle_y"])
+	var middle := float((rig["axles"] as Array)[1])
+	var length := float(rig["rod_length"])
+	var cross_y := float(rig["cross_y"])
+	var spin := -distance / float(rig["radius"])
+	for entry: Dictionary in steam["wheels"]:
+		var node: Node3D = entry["node"]
+		node.rotation.x = fposmod(spin + (PI * 0.5 if int(entry["side"]) < 0 else 0.0), TAU)
+	for kind: String in ["couplings", "rods", "crosses"]:
+		for entry: Dictionary in steam[kind]:
+			var node: Node3D = entry["node"]
+			var theta := spin + (PI * 0.5 if int(entry["side"]) < 0 else 0.0)
+			var pin_y := axle_y + crank * sin(theta)
+			var pin_z := middle - crank * cos(theta)
+			if kind == "couplings":
+				node.position = Vector3(0.0, crank * sin(theta), crank * (1.0 - cos(theta)))
+			else:
+				var rise := cross_y - pin_y
+				var run := sqrt(maxf(length * length - rise * rise, 0.01))
+				if kind == "rods":
+					node.position = Vector3(0.0, pin_y, pin_z)
+					node.rotation.x = atan2(rise, run)
+				else:
+					node.position = Vector3(0.0, cross_y, pin_z - run)
+	# Chuffing follows the speed; the whistle blows when the engine pulls away.
+	var chuff: AudioStreamPlayer3D = steam.get("chuff")
+	if chuff != null:
+		var fraction := clampf(speed / 25.0, 0.0, 1.0)
+		chuff.volume_db = -34.0 if speed < 0.3 else lerpf(-18.0, -4.0, fraction)
+		chuff.pitch_scale = clampf(0.5 + speed * 0.045, 0.5, 1.7)
+	var moving := speed > 0.3
+	# No whistle just because the train came into view: only when it pulls away from a stop.
+	if steam.has("ready") and moving and not bool(steam["was_moving"]):
+		_blow_whistle(steam)
+	steam["ready"] = true
+	steam["was_moving"] = moving
 
 
 func _mesh_of(car_id: String, spec: Dictionary) -> ArrayMesh:
@@ -352,17 +477,21 @@ func _place_cars(train, bodies: Array) -> void:
 	for i in train.cars.size():
 		var car: Dictionary = train.cars[i]
 		var body: AnimatableBody3D = bodies[i]
-		var middle: float = float(train.s) - float(car["offset"])
+		var ahead := float(train.s) + float(train.v) * _accumulator
+		var middle: float = ahead - float(car["offset"])
 		var base := maxf(float(car["length"]) * 0.5 - 2.5, 0.5)
 		var front := _rail_point(train.plan, middle + base)
 		var rear := _rail_point(train.plan, middle - base)
 		if front == Vector3.INF or rear == Vector3.INF or front.distance_to(rear) < 0.1:
 			body.visible = false
+			_silence_steam(body)
 			continue
 		body.visible = true
 		var look := (front - rear).normalized()
 		body.global_transform = Transform3D(Basis.looking_at(look, Vector3.UP),
 			(front + rear) * 0.5)
+		if body.has_meta("steam"):
+			_animate_steam(body.get_meta("steam"), ahead, float(train.v))
 
 
 func _free_view(id) -> void:

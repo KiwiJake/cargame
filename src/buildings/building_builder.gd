@@ -7,6 +7,7 @@ extends RefCounted
 
 ## Newer houses, in the areas listed in config/house_styles.json.
 const ModernHouse = preload("res://src/buildings/modern_house.gd")
+const LandmarkList = preload("res://src/landmarks/landmarks.gd")
 ## A script that fails to load here only leaves the chosen house looking ordinary.
 const PHOTO_HOUSE := "res://src/buildings/maple_house.gd"
 ## Other chosen buildings (key M, with Shift for the pub), by model name. This one is
@@ -87,6 +88,36 @@ var _stood: Dictionary = {}  # Vector2i -> [[outline, wall top], ...]
 var _faces: Dictionary = {}  # Vector2i -> [[a, b, bottom, top, level], ...]
 
 
+## Draws a landmark's model on this footprint. False if its script is missing.
+func _build_landmark(entry: Dictionary, points: PackedVector2Array, box: Dictionary, base: float,
+		high: float, pick: int, ground: Callable, near: Array) -> bool:
+	var path: String = LandmarkList.SCRIPTS.get(str(entry.get("style", "")), "")
+	if path == "":
+		return false
+	var script = load(path)
+	if script == null or not script.can_instantiate():
+		return false
+	var model = script.new()
+	model.spec = entry
+	model.build(self, points, box, base, high, pick, ground, near)
+	count += 1
+	return true
+
+
+## A landmark placed by position and heading (a monument): "centre" and the direction "along"
+## the road, on the ground plane.
+func add_monument(entry: Dictionary, centre: Vector2, heading_degrees: float, ground: Callable) -> void:
+	var along := Vector2(sin(deg_to_rad(heading_degrees)), -cos(deg_to_rad(heading_degrees)))
+	var side := along.orthogonal()
+	var points := PackedVector2Array([centre - along * 3.0 - side * 8.0, centre + along * 3.0 - side * 8.0,
+		centre + along * 3.0 + side * 8.0, centre - along * 3.0 + side * 8.0])
+	if _signed_area(points) < 0.0:
+		points.reverse()
+	var box := {"area": 96.0, "centre": centre, "axis": along, "half_long": 3.0, "half_short": 8.0}
+	var level: float = ground.call(centre)
+	_build_landmark(entry, points, box, level, level, 0, ground, [])
+
+
 ## One corner of a wall the car can hit (used by modern_house.gd).
 func add_solid(corner: Vector3) -> void:
 	solid.append(corner)
@@ -120,7 +151,8 @@ func set_roads(ways: Array) -> void:
 ## Adds one building. "outline" is its footprint on the ground plane and
 ## "ground" returns the ground height under a point.
 func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callable,
-		modern := false, chosen_from := Vector2.INF, model := "maple_place") -> void:
+		modern := false, chosen_from := Vector2.INF, model := "maple_place",
+		landmark := {}) -> void:
 	var points := _clean(outline)
 	if points.size() < 3:
 		return
@@ -209,11 +241,16 @@ func add(outline: PackedVector2Array, tags: Dictionary, id: int, ground: Callabl
 	wall_color.a = 0.0 if shed or tower != "" \
 		or kind in ["church", "cathedral", "roof", "stadium"] else 1.0
 	var near: Array = []
-	if modern or chosen_from.is_finite():
+	if modern or chosen_from.is_finite() or not landmark.is_empty():
 		for street in _streets:
 			if Geometry2D.get_closest_point_to_segment(middle, street[0], street[1]) \
 					.distance_to(middle) < 60.0:
 				near.append(street)
+	# A famous building (config/landmarks.json) gets its own model.
+	if not landmark.is_empty() and not chosen_from.is_finite() and not part \
+			and _build_landmark(landmark, points, box, base, high, pick, ground, near):
+		modern_ids[id] = true
+		return
 	# The house the player chose with M, modelled from their photos.
 	if chosen_from.is_finite() and PHOTO_OUTLINE.has(model):
 		var pub_script = load(PHOTO_OUTLINE[model])

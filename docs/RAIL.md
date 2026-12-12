@@ -14,7 +14,8 @@
   bell yet.
 * Trains that run on that track by themselves, stop at stations, keep clear of each other and
   can be heard-free (no sound yet) and driven into by the player's car (they are solid).
-* The **Flying Scotsman**: a modelled steam locomotive (4-6-2, apple-green with a red buffer beam, smokebox with a silver door ring, chimney, dome, cab, spoked wheels with rods), its tender and eight maroon-and-cream coaches, with steam puffing from the chimney. It runs as the Christchurch to Waipara service (`flying_scotsman` in `config/rail/trains.json`, `example_main_north_freight` in `services.json`; change `train` there to use it on any other service). The wheels and rods do not turn yet, and it has no number or name plates.
+* The **Flying Scotsman**: a modelled steam locomotive (4-6-2, apple-green with a red buffer beam, smokebox with a silver door ring, chimney, dome, cab, spoked wheels with rods), its tender and eight maroon-and-cream coaches, with steam puffing from the chimney. It runs as the Christchurch to Waipara service (`flying_scotsman` in `config/rail/trains.json`, `example_main_north_freight` in `services.json`; change `train` there to use it on any other service). Its driving wheels turn and the rods move with its speed; it has the 60103 number and FLYING SCOTSMAN name plates and LNER lettering on the tender. It chuffs (louder and faster with speed), blows its whistle when it pulls away and when a level crossing ahead starts flashing, and level crossings ring a bell while their lights flash. Sounds are in `assets/audio/rail`.
+* Smoke: the Flying Scotsman puffs white steam and dark coal smoke from its chimney; diesel locomotives give a thin grey exhaust (the `smoke` and `exhaust` positions in `config/rail/trains.json`).
 * Timetables and train types in two files you can edit: `config/rail/services.json` and
   `config/rail/trains.json`. They contain no geography.
 

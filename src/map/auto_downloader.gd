@@ -241,6 +241,7 @@ func _on_failed(message: String) -> void:
 		_endpoint_index = (_endpoint_index + 1) % _endpoints.size()
 		provider.settings["endpoint"] = _endpoints[_endpoint_index]
 	# Every server gets a turn before the wait is doubled.
+	@warning_ignore("integer_division")
 	var rounds := (_failures - 1) / maxi(1, _endpoints.size())
 	var wait := mini(FIRST_WAIT * (1 << mini(rounds, 6)), LONGEST_WAIT)
 	if _failures < _endpoints.size():

@@ -25,7 +25,6 @@ var network = Network.new()
 ## Lines of text saying what was read, for the player or the log.
 var report: Array[String] = []
 var _projection = NztmProjection.new()
-var _seen_ways: Dictionary = {}
 var _seen_points: Dictionary = {}
 
 

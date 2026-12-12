@@ -112,6 +112,7 @@ var _download_queued := false
 var _download_started := 0  # Time in milliseconds.
 var _importer  # The running map file import, or null.
 var _rail  # Railways and trains, or null if their scripts cannot load.
+var _grass  # Real 3D grass in open fields, or null if its script cannot load.
 var _import_task := -1
 
 
@@ -119,6 +120,7 @@ const WALKER_SCRIPT := "res://src/character/walker.gd"
 const HUMANOID_SCRIPT := "res://src/character/humanoid.gd"
 const SOUND_SCRIPT := "res://src/audio/sound_system.gd"
 const RAIL_SCRIPT := "res://src/rail/rail_system.gd"
+const GRASS_SCRIPT := "res://src/nature/grass_field.gd"
 const SAVE_SCRIPT := "res://src/save/save_game.gd"
 const LIGHTS_SCRIPT := "res://src/vehicle/car_lights.gd"
 const SAVE_EVERY := 5.0
@@ -204,6 +206,12 @@ func _ready() -> void:
 		add_child(_rail)
 		_rail.setup(_streamer, _atmosphere, budget, config.get("rail", {}))
 		_rail.message.connect(func(text: String) -> void: _notify(text, 8.0))
+	var grass_script: Script = load(GRASS_SCRIPT)
+	if grass_script != null and grass_script.can_instantiate():
+		_grass = grass_script.new()
+		add_child(_grass)
+		# No grass on the railway.
+		_grass.exclude = func(point: Vector2) -> bool: return _rail != null and _rail.near_track(point, 7.0)
 	_pause.show_download_settings(_auto.enabled)
 	_pause.automatic_changed.connect(_auto.set_enabled)
 	_streamer.ground_moved.connect(_on_ground_moved)
@@ -244,6 +252,10 @@ func _process(delta: float) -> void:
 		_entry_done()
 	if _car == null:
 		return
+	if _grass != null:
+		if _grass.tuft == null:
+			_grass.tuft = _streamer.growth_mesh("tuft")
+		_grass.follow(_walker.position if _on_foot and _walker != null else _car.position)
 	var here := _here()
 	if _importer == null:
 		started = Time.get_ticks_usec()
@@ -348,6 +360,8 @@ func _physics_process(_delta: float) -> void:
 		var focus: Vector3 = _walker.position if _on_foot and _walker != null else _car.position
 		var moved: Vector3 = _streamer.shift_if_needed(focus)
 		if moved != Vector3.ZERO:
+			if _grass != null:
+				_grass.shifted(moved)
 			_car.position -= moved
 			_car.force_update_transform()
 			_car.reset_physics_interpolation()
@@ -580,6 +594,9 @@ func _begin_driving() -> void:
 	# A saved game far from the start: bring the world's middle there first.
 	var moved: Vector3 = _streamer.shift_if_needed(Vector3(near.x, 0.0, near.y))
 	near -= Vector2(moved.x, moved.z)
+	if _grass != null:
+		_grass.shifted(moved)
+		_grass.reset()
 	_streamer.load_now(near, START_RADIUS)
 	_start_driving(near, heading)
 
@@ -901,6 +918,7 @@ func _turn_driver_hands() -> void:
 	var hands: Array[Vector3] = []
 	for spot in _hands_at(0.0):
 		hands.append(_wheel_centre + turn * (spot - _wheel_centre))
+	_driver.drive(_car.steer_angle, _car.forward_speed(), get_process_delta_time())
 	_driver.hold_wheel(_grips(hands))
 
 
@@ -1268,6 +1286,9 @@ func _travel_arrive() -> void:
 	# Bring the world's middle to the new place, so numbers stay small and the physics steady.
 	var moved: Vector3 = _streamer.shift_if_needed(Vector3(local.x, 0.0, local.y))
 	local -= Vector2(moved.x, moved.z)
+	if _grass != null:
+		_grass.shifted(moved)
+		_grass.reset()
 	_streamer.load_now(local, START_RADIUS)
 	var spot: Dictionary = _streamer.nearest_road_spot(local)
 	if spot.is_empty() or Vector2(spot["position"]).distance_to(local) > 600.0:

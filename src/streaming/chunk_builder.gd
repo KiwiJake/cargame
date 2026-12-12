@@ -32,6 +32,7 @@ const STYLE_FILE := "res://config/house_styles.json"
 const ROAD_EXTRAS := "res://src/roads/road_extras.gd"
 const STREET_EDGES := "res://src/roads/street_edges.gd"
 const MyHouses = preload("res://src/buildings/my_houses.gd")
+const Landmarks = preload("res://src/landmarks/landmarks.gd")
 
 
 ## Looks like a world frame to the road code, but measures from a cell corner.
@@ -81,12 +82,17 @@ func _build(data) -> Dictionary:
 	terrain.setup(sampler, _geo_of)
 	var graph = Graph.new()
 	graph.build(data.roads, local)
+	# The railway's ground track: bridges over it are raised, and it levels the terrain below.
+	var rail_script = load(RAIL_PLANNER) if rail != null else null
+	var rail_ways: Array = []
+	if rail_script != null:
+		rail_ways = rail_script.ground_ways(rail, cell)
 	# On real ground, bridges and tunnels are built separately.
 	var ground_graph = graph
 	var special: Array = []
 	if not terrain.flat:
 		var split: Array = Structures.split(data.roads)
-		split = Structures.add_ramps(split[0], split[1], local)
+		split = Structures.add_ramps(split[0], split[1], local, rail_ways)
 		special = split[1]
 		ground_graph = Graph.new()
 		ground_graph.build(split[0], local)
@@ -97,12 +103,9 @@ func _build(data) -> Dictionary:
 			builder.crossings.append(sign_node)
 	builder.build(ground_graph)
 	terrain.add_roads(ground_graph.ways)
-	var rail_script = load(RAIL_PLANNER) if rail != null else null
-	var rail_ways: Array = []
 	if rail_script != null:
 		var started := Time.get_ticks_msec()
 		print("rail: cell ", cell, " levelling ground...")
-		rail_ways = rail_script.ground_ways(rail, cell)
 		print("rail: cell ", cell, " has ", rail_ways.size(), " ground ways")
 		terrain.add_roads(rail_ways)
 		print("rail: cell ", cell, " levelled in ", Time.get_ticks_msec() - started, " ms")
@@ -119,7 +122,7 @@ func _build(data) -> Dictionary:
 	terrain.add_coast(coasts)
 
 	var structures = Structures.new()
-	structures.build(special, ground_graph.ways, local, terrain, inside)
+	structures.build(special, ground_graph.ways, local, terrain, inside, rail_ways)
 	var openings: Array = structures.cuts(terrain)
 
 	var road_tiles: Array = []
@@ -130,6 +133,8 @@ func _build(data) -> Dictionary:
 
 	var buildings = Buildings.new()
 	buildings.set_roads(ground_graph.ways)
+	# A tunnel mouth inside a building (Lyttelton) must be open, not walled off.
+	buildings.set_roads(Structures.portal_ways(special, local))
 	var modern_areas: Array = _modern_areas()
 	var planter = Planter.new()
 	planter.setup(inside, terrain.height)
@@ -154,6 +159,8 @@ func _build(data) -> Dictionary:
 		if feature["tags"].has("building:part"):
 			parts.append(middle)
 	var chosen := _chosen_houses(outlines, local, inside)
+	var landmark_entries: Array = Landmarks.read()
+	var famous := Landmarks.match_buildings(outlines, local, inside, landmark_entries)
 	# Lowest first, so that a raised part finds what it stands on.
 	var from_ground: Array = outlines.duplicate()
 	from_ground.sort_custom(func(first: Array, second: Array) -> bool:
@@ -167,7 +174,11 @@ func _build(data) -> Dictionary:
 			var picked: Dictionary = chosen.get(item[2]["id"], {})
 			buildings.add(item[0], tags, item[2]["id"], terrain.height,
 				_in_areas(item[2]["coords"], modern_areas),
-				picked.get("from", Vector2.INF), picked.get("model", "maple_place"))
+				picked.get("from", Vector2.INF), picked.get("model", "maple_place"),
+				famous.get(item[2]["id"], {}))
+	for monument in Landmarks.monuments(local, inside, landmark_entries):
+		buildings.add_monument(monument["spec"], monument["centre"], monument["heading"],
+			terrain.height)
 
 	# Single trees first, so a crowded wood never pushes them out.
 	for i in range(0, data.trees.size() - 1, 2):

@@ -355,6 +355,12 @@ func finish_loading() -> void:
 	_add_chunk(job.cell, job.result)
 
 
+## One of the grass or leaf meshes that are copied everywhere ("tuft", "leaves"), or null.
+func growth_mesh(kind: String) -> Mesh:
+	var meshes: Dictionary = _materials.get("overgrowth", {})
+	return meshes.get(kind) as Mesh
+
+
 ## Moves the world back towards zero when the car is far from it. Returns the
 ## distance moved; the caller must subtract it from everything else.
 func shift_if_needed(pos: Vector3) -> Vector3:

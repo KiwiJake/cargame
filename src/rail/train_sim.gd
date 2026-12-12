@@ -487,7 +487,6 @@ func _drive(train: Train, dt: float, interact: bool) -> void:
 		train.dwell -= dt
 		train.v = 0.0
 		return
-	var cum: PackedFloat64Array = plan["cum"]
 	var speeds: PackedFloat64Array = plan["speeds"]
 	var here := _piece_at(plan, clampf(train.s, 0.0, float(plan["total"])))
 	var ahead := _piece_at(plan, clampf(train.s + 150.0, 0.0, float(plan["total"])))

@@ -294,9 +294,9 @@ static func error_text(page: String) -> String:
 		if at >= 0:
 			return page.substr(at, 200).replace("\n", " ")
 	var body := page
-	var start := page.find("<body")
-	if start >= 0:
-		body = page.substr(start)
+	var body_at := page.find("<body")
+	if body_at >= 0:
+		body = page.substr(body_at)
 	var plain := RegEx.new()
 	plain.compile("<[^>]*>")
 	body = plain.sub(body, " ", true)

@@ -34,6 +34,8 @@ const BALLAST := Color(0.4, 0.38, 0.36)
 const BRIDGE_STEEL := Color(0.33, 0.37, 0.4)
 const CONCRETE := Color(0.62, 0.61, 0.58)
 const TUNNEL_LINING := Color(0.3, 0.3, 0.32)
+## Height of the tunnel roof above the rail, plus a metre of earth over it.
+const TUNNEL_COVER := 6.5
 const PANEL := Color(0.3, 0.3, 0.32)
 const MAST := Color(0.5, 0.5, 0.5)
 const WIRE := Color(0.12, 0.12, 0.12)
@@ -150,6 +152,7 @@ func _touches(xy: PackedFloat64Array, segment: int, area: Rect2) -> bool:
 func _edge(number: int) -> void:
 	var data: Dictionary = _net.edges[number]
 	var xy: PackedFloat64Array = data["xy"]
+	@warning_ignore("integer_division")
 	var count := xy.size() / 2
 	var area := _inside.grow(20.0)
 	var i := 0
@@ -200,7 +203,7 @@ func _run(number: int, first: int, last: int) -> void:
 			direction += (P[s + 1] - P[s]).normalized()
 		T[s] = direction.normalized() if direction.length() > 0.001 else Vector2.RIGHT
 
-	var H := _heights(P, D, length, bridge or tunnel, xy)
+	var H := _heights(P, D, length, bridge or tunnel, xy, tunnel)
 	var K := PackedFloat32Array()
 	K.resize(n)
 	for s in n:
@@ -215,13 +218,14 @@ func _run(number: int, first: int, last: int) -> void:
 
 
 static func count_points(xy: PackedFloat64Array) -> int:
+	@warning_ignore("integer_division")
 	return xy.size() / 2
 
 
 ## Track height at every sample: ground levelled along the track, or a straight grade
 ## between the ends of a bridge or tunnel.
 func _heights(P: PackedVector2Array, D: PackedFloat64Array, length: float, structure: bool,
-		xy: PackedFloat64Array) -> PackedFloat32Array:
+		xy: PackedFloat64Array, tunnel := false) -> PackedFloat32Array:
 	var H := PackedFloat32Array()
 	H.resize(P.size())
 	if _terrain.flat:
@@ -236,7 +240,24 @@ func _heights(P: PackedVector2Array, D: PackedFloat64Array, length: float, struc
 		return H  # No elevation for the ends: keep the ground height.
 	for s in P.size():
 		H[s] = lerpf(start, end, clampf(D[s] / length, 0.0, 1.0))
+	if tunnel:
+		_bury(H, P, D, length)
 	return H
+
+
+## How far a tunnel track must be lowered where the ground above it is "surface" and the
+## straight grade between its mouths would put the rail at "rail": its roof keeps a metre
+## of earth over it, easing to nothing at the mouths. The trains use the same rule.
+static func tunnel_drop(surface: float, rail: float, from_mouth: float) -> float:
+	var fade := smoothstep(5.0, 70.0, from_mouth)
+	return maxf(rail + TUNNEL_COVER - surface, 0.0) * fade
+
+
+## A tunnel stays under the ground (see tunnel_drop).
+func _bury(H: PackedFloat32Array, P: PackedVector2Array, D: PackedFloat64Array,
+		length: float) -> void:
+	for s in P.size():
+		H[s] -= tunnel_drop(_terrain.height(P[s]), H[s], minf(D[s], length - D[s]))
 
 
 func _raw(x: float, y: float) -> float:

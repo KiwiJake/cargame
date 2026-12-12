@@ -12,11 +12,23 @@ const SIZE := STEP * SIDE
 const FLAT := 14.5
 const BLEND := 15.0
 const BUCKET := 50.0
-## Roads are laid on the hills averaged along their length, so that a crest or a dip in the
-## elevation data becomes a gentle curve instead of a sharp ridge across the lanes. The
-## heights are taken at these distances either side of the point, with these weights.
-const SMOOTH_AT: Array[float] = [-40.0, -20.0, 0.0, 20.0, 40.0]
-const SMOOTH_WEIGHT: Array[float] = [1.0, 3.0, 4.0, 3.0, 1.0]
+## Roads are laid on the hills averaged along their own length (following the bends), so that
+## a crest or a dip in the elevation data becomes a gentle curve instead of a sharp ridge across
+## the lanes. Heights are taken every SMOOTH_STEP metres up to SMOOTH_REACH either side, weighted
+## by a bell curve of width SMOOTH_SIGMA. Past the end of a road the slope is carried on
+## (the profile is mirrored), so a side road still meets the main road at the right height.
+const SMOOTH_STEP := 5.0
+const SMOOTH_REACH := 90.0
+const SMOOTH_SIGMA := 40.0
+## No road is steeper than this (rise over run); the hill is cut or filled beside it. The
+## elevation data is rougher than real roads, and nothing in Christchurch climbs like a wall.
+const MAX_GRADE := 0.16
+## A roundabout is level. Roads reaching one ease to its height over this distance.
+const RING_BLEND := 45.0
+const RING_MAX_RADIUS := 60.0
+## Roads that meet agree on one height at the meeting point (the average of what each would
+## have), and the agreement fades out along each road over this distance.
+const JUNCTION_BLEND := 70.0
 const SKIRT := 60.0
 ## River beds are cut this deep, with water this far below the banks.
 const CHANNEL_DEPTH := 2.8
@@ -41,7 +53,9 @@ var _corners: Array = []  # [lat, lon] of the four corners of the cell.
 var _nodes: Dictionary = {}  # Vector2i -> height levelled across roads
 var _carved: Dictionary = {}  # Vector2i -> height with river beds
 var _sea: Dictionary = {}  # Vector2i -> true if the node is under the sea
-var _road_buckets: Dictionary = {}  # Vector2i -> [[a, b, half width], ...]
+var _road_buckets: Dictionary = {}  # Vector2i -> [[a, b, half width, way, segment], ...]
+var _lines: Array = []  # [{points, lengths (metres from the start), ring (index or -1), fix}, ...]
+var _rings: Array = []  # [{centre, radius, level}, ...] one per roundabout
 var _channel_buckets: Dictionary = {}  # Vector2i -> [[a, b], ...]
 
 
@@ -61,10 +75,19 @@ func setup(sampler, geo_of: Callable) -> void:
 func add_roads(ways: Array) -> void:
 	if flat:
 		return
+	var first_new := _lines.size()
 	for way in ways:
 		var half: float = float(way["width"]) * 0.5
 		var reach := Vector2.ONE * (half + FLAT + BLEND)
 		var points: PackedVector2Array = way["points"]
+		var lengths := PackedFloat32Array([0.0])
+		for i in range(1, points.size()):
+			lengths.append(lengths[i - 1] + points[i - 1].distance_to(points[i]))
+		var ring := _ring_of(way.get("tags", {}), points)
+		var line := {"points": points, "lengths": lengths, "ring": ring}
+		line["profile"] = _make_profile(line) if ring < 0 else PackedFloat32Array()
+		_lines.append(line)
+		var line_number := _lines.size() - 1
 		for i in range(1, points.size()):
 			var low := (points[i - 1].min(points[i]) - reach) / BUCKET
 			var high := (points[i - 1].max(points[i]) + reach) / BUCKET
@@ -74,7 +97,41 @@ func add_roads(ways: Array) -> void:
 					var key := Vector2i(x, y)
 					if not _road_buckets.has(key):
 						_road_buckets[key] = []
-					_road_buckets[key].append([points[i - 1], points[i], half])
+					_road_buckets[key].append([points[i - 1], points[i], half, line_number, i - 1])
+	_join_roads(first_new)
+
+
+## Index into _rings if this road is a roundabout (tagged, or a small closed loop), else -1.
+## Its level is the average ground height round the ring.
+func _ring_of(tags: Dictionary, points: PackedVector2Array) -> int:
+	if points.size() < 4:
+		return -1
+	var tagged := str(tags.get("junction", "")) in ["roundabout", "circular"]
+	var closed := points[0].distance_to(points[points.size() - 1]) < 0.5
+	if not tagged and not closed:
+		return -1
+	var centre := Vector2.ZERO
+	for point in points:
+		centre += point / float(points.size())
+	var radius := 0.0
+	for point in points:
+		radius = maxf(radius, point.distance_to(centre))
+	if radius > RING_MAX_RADIUS or radius < 2.0:
+		return -1
+	for i in _rings.size():
+		if _rings[i]["centre"].distance_to(centre) < 3.0:
+			return i
+	var total := 0.0
+	var count := 0
+	for point in points:
+		var raw := _raw(point)
+		if not is_nan(raw):
+			total += raw
+			count += 1
+	if count == 0:
+		return -1
+	_rings.append({"centre": centre, "radius": radius, "level": maxf(total / count, 0.0)})
+	return _rings.size() - 1
 
 
 ## Cuts river beds along these centre lines. Call before reading heights.
@@ -255,35 +312,165 @@ func _level(i: int, j: int) -> float:
 	var result := 0.0 if is_nan(raw) else maxf(raw, 0.0)
 	var best := FLAT + BLEND
 	var nearest := Vector2.ZERO
-	var along := Vector2.DOWN
+	var found: Array = []
 	for road in _road_buckets.get(Vector2i(floori(point.x / BUCKET), floori(point.y / BUCKET)), []):
 		var closest := Geometry2D.get_closest_point_to_segment(point, road[0], road[1])
 		var gap: float = point.distance_to(closest) - road[2]
 		if gap < best:
 			best = gap
 			nearest = closest
-			along = (road[1] - road[0]).normalized()
+			found = road
 	if best < FLAT + BLEND:
-		var level := _smoothed(nearest, along)
+		var level := _smoothed(nearest, found)
 		if not is_nan(level):
 			result = lerpf(maxf(level, 0.0), result, smoothstep(FLAT, FLAT + BLEND, best))
 	_nodes[key] = result
 	return result
 
 
-## Elevation averaged along the road's direction (see SMOOTH_AT), or NAN if there is no data.
-func _smoothed(point: Vector2, along: Vector2) -> float:
-	var middle := _raw(point)
-	if is_nan(middle):
+## Gives roads that share a corner one height there. Each road's own smoothed height at the
+## corner is worked out, the roundabout's level wins if there is one, otherwise the average,
+## and each road keeps the difference as a correction that fades along it.
+func _join_roads(first: int) -> void:
+	var corners: Dictionary = {}  # Vector2i -> [[line, distance along it], ...]
+	for number in range(first, _lines.size()):
+		var points: PackedVector2Array = _lines[number]["points"]
+		var lengths: PackedFloat32Array = _lines[number]["lengths"]
+		_lines[number]["fix"] = []
+		for i in points.size():
+			var key := Vector2i(roundi(points[i].x * 10.0), roundi(points[i].y * 10.0))
+			if not corners.has(key):
+				corners[key] = []
+			var known: Array = corners[key]
+			var again := false
+			for entry in known:
+				if int(entry[0]) == number:
+					again = true
+			if not again:
+				known.append([number, lengths[i]])
+	for key in corners:
+		var meeting: Array = corners[key]
+		if meeting.size() < 2:
+			continue
+		var own: Array = []
+		var total := 0.0
+		var count := 0
+		var ring_level := NAN
+		for entry in meeting:
+			var line: Dictionary = _lines[int(entry[0])]
+			var level := _base_level(line, float(entry[1]))
+			own.append(level)
+			if int(line["ring"]) >= 0:
+				ring_level = float(_rings[int(line["ring"])]["level"])
+			if not is_nan(level):
+				total += level
+				count += 1
+		if count == 0:
+			continue
+		var agreed := ring_level if not is_nan(ring_level) else total / count
+		for k in meeting.size():
+			if is_nan(own[k]):
+				continue
+			var line: Dictionary = _lines[int(meeting[k][0])]
+			if int(line["ring"]) < 0:
+				line["fix"].append([float(meeting[k][1]), agreed - float(own[k])])
+
+
+## A road's height at "distance" metres along it, before roundabout and junction corrections,
+## or NAN if there is no elevation data (see _make_profile).
+func _base_level(line: Dictionary, distance: float) -> float:
+	if int(line["ring"]) >= 0:
+		return float(_rings[int(line["ring"])]["level"])
+	var profile: PackedFloat32Array = line["profile"]
+	if profile.size() < 2:
 		return NAN
-	var total := 0.0
-	var weights := 0.0
-	for i in SMOOTH_AT.size():
-		var value := middle if SMOOTH_AT[i] == 0.0 else _raw(point + along * SMOOTH_AT[i])
-		if not is_nan(value):
-			total += value * SMOOTH_WEIGHT[i]
-			weights += SMOOTH_WEIGHT[i]
-	return total / weights
+	var lengths: PackedFloat32Array = line["lengths"]
+	var spot := clampf(distance / maxf(lengths[lengths.size() - 1], 0.001), 0.0, 1.0) \
+		* float(profile.size() - 1)
+	var i := mini(floori(spot), profile.size() - 2)
+	return lerpf(profile[i], profile[i + 1], spot - float(i))
+
+
+## The height of a road at even steps along it: the elevation under it averaged along its own
+## length (bell curve, SMOOTH_REACH either side, mirrored past the ends so a steady slope stays
+## steady), then limited to MAX_GRADE. Empty if the elevation is missing anywhere along it.
+func _make_profile(line: Dictionary) -> PackedFloat32Array:
+	var points: PackedVector2Array = line["points"]
+	var lengths: PackedFloat32Array = line["lengths"]
+	var total := lengths[lengths.size() - 1]
+	var count := maxi(ceili(total / SMOOTH_STEP), 1) + 1
+	var step := total / float(count - 1)
+	var raw := PackedFloat32Array()
+	raw.resize(count)
+	var segment := 1
+	for i in count:
+		var distance := step * float(i)
+		while segment < points.size() - 1 and lengths[segment] < distance:
+			segment += 1
+		var span := maxf(lengths[segment] - lengths[segment - 1], 0.0001)
+		var at := points[segment - 1].lerp(points[segment],
+			clampf((distance - lengths[segment - 1]) / span, 0.0, 1.0))
+		var value := _raw(at)
+		if is_nan(value):
+			return PackedFloat32Array()
+		raw[i] = maxf(value, 0.0)
+	var reach := maxi(roundi(SMOOTH_REACH / maxf(step, 0.1)), 1)
+	var weights := PackedFloat32Array()
+	for k in range(0, reach + 1):
+		var d := float(k) * step
+		weights.append(exp(-d * d / (2.0 * SMOOTH_SIGMA * SMOOTH_SIGMA)))
+	var level := PackedFloat32Array()
+	level.resize(count)
+	for i in count:
+		var sum := raw[i] * weights[0]
+		var share := weights[0]
+		for k in range(1, reach + 1):
+			for direction in [-1, 1]:
+				var j: int = i + direction * k
+				var value: float
+				if j < 0:
+					value = 2.0 * raw[0] - raw[mini(-j, count - 1)]
+				elif j > count - 1:
+					value = 2.0 * raw[count - 1] - raw[maxi(2 * (count - 1) - j, 0)]
+				else:
+					value = raw[j]
+				sum += value * weights[k]
+				share += weights[k]
+		level[i] = maxf(sum / share, 0.0)
+	# Limit the slope: follow the profile from each end in turn, never climbing faster than
+	# allowed, and take the average. (Each run is limited, so the average is too.)
+	var allowed := MAX_GRADE * step
+	var forward := level.duplicate()
+	for i in range(1, count):
+		forward[i] = clampf(level[i], forward[i - 1] - allowed, forward[i - 1] + allowed)
+	var backward := level.duplicate()
+	for i in range(count - 2, -1, -1):
+		backward[i] = clampf(level[i], backward[i + 1] - allowed, backward[i + 1] + allowed)
+	for i in count:
+		level[i] = (forward[i] + backward[i]) * 0.5
+	return level
+
+
+## Height of the road under "point", which lies on segment road[4] of road number road[3].
+## NAN if there is no elevation data.
+func _smoothed(point: Vector2, road: Array) -> float:
+	if is_nan(_raw(point)):
+		return NAN
+	var line: Dictionary = _lines[int(road[3])]
+	var lengths: PackedFloat32Array = line["lengths"]
+	var here := lengths[int(road[4])] + (road[0] as Vector2).distance_to(point)
+	var level := _base_level(line, here)
+	if is_nan(level):
+		return NAN
+	for fix in line.get("fix", []):
+		level += float(fix[1]) * (1.0 - smoothstep(0.0, JUNCTION_BLEND, absf(here - float(fix[0]))))
+	# Roads that reach a roundabout ease to its level.
+	for ring in _rings:
+		var gap: float = point.distance_to(ring["centre"]) - float(ring["radius"])
+		if gap < RING_BLEND:
+			var share := 1.0 - smoothstep(0.0, RING_BLEND, maxf(gap, 0.0))
+			level = lerpf(level, float(ring["level"]), share)
+	return level
 
 
 ## Raw elevation under a point (interpolated between the cell's corners).
