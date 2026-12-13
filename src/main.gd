@@ -104,6 +104,12 @@ var _hud
 var _pause
 var _road_name := ""
 var _notice := ""
+## Seconds since the car was last inside a tunnel (large if it never was).
+var _tunnel_clock := 999.0
+var _tunnel_hold := false
+var _tunnel_speed := Vector3.ZERO
+## Seconds the car has lain overturned.
+var _flipped := 0.0
 var _name_timer := 0.0
 var _message := ""
 var _message_time := 0.0
@@ -342,16 +348,18 @@ func _on_ground_moved(amount: float) -> void:
 	_car.reset_physics_interpolation()
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	# Streaming stops while an import is rewriting the map files.
 	if _streamer.frame == null or _importer != null:
 		return
+	_check_overturned(delta)
 	# Safety net: put the car back if it leaves the world.
 	if _on_foot and _walker != null:
 		if _walker.position.y < _streamer.ground_height(_here()) - 6.0 \
 				and not _streamer.in_tunnel(_walker.position):
 			_put_walker_beside_car()
-	elif _car != null and _car.position.y < _streamer.ground_height(_here()) - 4.0 \
+	elif _car != null and not _hold_in_tunnel(delta) \
+			and _car.position.y < _streamer.ground_height(_here()) - 4.0 \
 			and not _streamer.in_tunnel(_car.position):
 		_reset_car()
 	if _car != null and not _on_foot and _drove_into_sea():
@@ -373,6 +381,99 @@ func _physics_process(_delta: float) -> void:
 	_door_hint()
 
 
+## While the map around the car is rebuilt or still arriving (a download finishing, the next
+## square of a long tunnel loading), a car inside a tunnel has nothing to drive on. Instead of
+## throwing it out to another street, hold it still until the tunnel is back, for up to 20 s.
+## Returns true while the car is held.
+func _hold_in_tunnel(delta: float) -> bool:
+	if _car == null or _on_foot:
+		_release_tunnel_hold()
+		return false
+	var spot: Vector3 = _car.position
+	if _streamer.in_tunnel(spot):
+		_tunnel_clock = 0.0
+		_release_tunnel_hold()
+		return false
+	_tunnel_clock += delta
+	var loaded: bool = _streamer.chunks.has(_streamer.cell_at(Vector2(spot.x, spot.z)))
+	var buried: bool = loaded and spot.y < _streamer.ground_height(_here()) - 4.0
+	if _tunnel_clock < 20.0 and (not loaded or buried):
+		if not _tunnel_hold:
+			_tunnel_hold = true
+			_tunnel_speed = _car.linear_velocity
+			_car.freeze = true
+			print("Tunnel hold: ", _tunnel_report(spot))
+		_notify("Loading the rest of the tunnel... %s" % _tunnel_report(spot), 0.5)
+		return true
+	_release_tunnel_hold()
+	return false
+
+
+## What the game knows about the map squares under and just ahead of a car held in a tunnel,
+## so that a missing square can be told apart from one that is only slow to build.
+func _tunnel_report(spot: Vector3) -> String:
+	var facing: Vector3 = _facing()
+	var forward := Vector2(facing.x, facing.z).normalized()
+	var parts := PackedStringArray()
+	for ahead: float in [0.0, 40.0]:
+		var at: Vector2 = Vector2(spot.x, spot.z) + forward * ahead
+		var cell: Vector2i = _streamer.cell_at(at)
+		var built: bool = _streamer.chunks.has(cell)
+		parts.append("[square %d,%d map=%s built=%s]" % [cell.x, cell.y,
+			_store.coverage(cell) if _store != null else "?", "yes" if built else "no"])
+	parts.append("[hills=%s]" % str(_streamer.hills))
+	var here: Vector2i = _streamer.cell_at(Vector2(spot.x, spot.z))
+	if _store != null:
+		parts.append("[whole tunnels fetched=%s]" % str(_store.has_whole_structures(here)))
+	if _streamer.chunks.has(here):
+		var chunk = _streamer.chunks[here]
+		parts.append("[%s]" % chunk.tunnel_note(spot - chunk.position))
+	return " ".join(parts)
+
+
+func _release_tunnel_hold() -> void:
+	if not _tunnel_hold:
+		return
+	_tunnel_hold = false
+	if _car != null:
+		_car.freeze = false
+		_car.linear_velocity = _tunnel_speed
+		_car.angular_velocity = Vector3.ZERO
+
+
+## A car that lies on its roof or side and has stopped turns itself upright after a few seconds.
+func _check_overturned(delta: float) -> void:
+	if _car == null or _on_foot or _passenger or _entry.active or _tunnel_hold:
+		_flipped = 0.0
+		return
+	if _car.global_basis.y.y < 0.35 and _car.linear_velocity.length() < 4.0:
+		_flipped += delta
+	else:
+		_flipped = 0.0
+	if _flipped > 2.5:
+		_flipped = 0.0
+		_right_car()
+
+
+## Stands the car back on its wheels where it is, facing the way it was pointing.
+func _right_car() -> void:
+	if _car == null:
+		return
+	var ahead: Vector3 = -_car.global_basis.z
+	ahead.y = 0.0
+	if ahead.length() < 0.2:
+		ahead = _car.global_basis.y
+		ahead.y = 0.0
+	if ahead.length() < 0.2:
+		ahead = Vector3.FORWARD
+	_car.global_transform = Transform3D(Basis.looking_at(ahead.normalized(), Vector3.UP),
+		_car.global_position + Vector3.UP * 1.2)
+	_car.linear_velocity = Vector3.ZERO
+	_car.angular_velocity = Vector3.ZERO
+	_car.reset_physics_interpolation()
+	_notify("The car is upright again", 3.0)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventJoypadButton and event.pressed:
 		_pad_button(event.button_index)
@@ -380,7 +481,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	if event.physical_keycode == KEY_R:
-		_reset_car()
+		# R stands an overturned car up where it is; otherwise it puts the car on the nearest road.
+		if _car != null and not _on_foot and _car.global_basis.y.y < 0.6:
+			_right_car()
+		else:
+			_reset_car()
 	elif event.physical_keycode == KEY_F3:
 		_show_stats = not _show_stats
 	elif event.physical_keycode == KEY_F9 and _rail != null:
@@ -642,6 +747,8 @@ func _start_driving(near_to: Vector2, heading := Vector2.ZERO) -> void:
 		_streamer.load_now(Vector2.ZERO, _streamer.LOAD_DISTANCE)
 		spot = _streamer.nearest_road_spot(Vector2.ZERO)
 	_remove_car()
+	_tunnel_hold = false
+	_tunnel_clock = 999.0
 	if spot.is_empty():
 		_report_error("There are no roads to drive on.")
 		_open_setup()

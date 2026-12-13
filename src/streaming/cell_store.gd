@@ -20,6 +20,9 @@ const SHOP_FILE := "detail4.cfg"
 const SIGNAL_FILE := "detail5.cfg"
 ## Lists the cells saved with bus stops and car parks.
 const STOP_FILE := "detail6.cfg"
+## Lists the cells whose bridges and tunnels were fetched whole. The main download cuts every
+## way off at the edge of the area asked for, so a long tunnel arrives in pieces.
+const STRUCTURE_FILE := "detail7.cfg"
 
 var dir: String
 ## The WorldFrame, needed to test cells against imported areas.
@@ -32,6 +35,7 @@ var _sign_list: ConfigFile  # Read when first needed.
 var _shop_list: ConfigFile  # Read when first needed.
 var _signal_list: ConfigFile
 var _stop_list: ConfigFile
+var _structure_list: ConfigFile
 
 
 func _init(folder := DEFAULT_DIR) -> void:
@@ -120,6 +124,18 @@ func _stop_cells() -> ConfigFile:
 	return _stop_list
 
 
+## False until the bridges and tunnels touching this cell have been fetched whole.
+func has_whole_structures(cell: Vector2i) -> bool:
+	return _structure_cells().has_section_key("cells", "%d_%d" % [cell.x, cell.y])
+
+
+func _structure_cells() -> ConfigFile:
+	if _structure_list == null:
+		_structure_list = ConfigFile.new()
+		_structure_list.load(dir + "/" + STRUCTURE_FILE)  # Absent on first use.
+	return _structure_list
+
+
 func file_of(cell: Vector2i) -> String:
 	return path_of(cell, _file_level(cell))
 
@@ -144,6 +160,7 @@ func forget(cells: Array) -> void:
 	_shop_list = null
 	_signal_list = null
 	_stop_list = null
+	_structure_list = null
 
 
 ## Saves a complete cell, replacing any incomplete copy.
@@ -250,6 +267,7 @@ func save_area(root: Dictionary, bounds: PackedFloat64Array, frame) -> Dictionar
 	var with_shops := int(root.get("nz_detail", 0)) >= 4
 	var with_signals := int(root.get("nz_detail", 0)) >= 5
 	var with_stops := int(root.get("nz_detail", 0)) >= 6
+	var cleared := false
 
 	# The range of cells touching the area.
 	var low := Vector2i.ZERO
@@ -301,6 +319,10 @@ func save_area(root: Dictionary, bounds: PackedFloat64Array, frame) -> Dictionar
 				DirAccess.remove_absolute(path_of(cell, "part"))
 			_files[cell] = level
 			written.append(cell)
+			# The new file holds ways cut off at the edge of this download.
+			if _structure_cells().has_section_key("cells", "%d_%d" % [cell.x, cell.y]):
+				_structure_cells().erase_section_key("cells", "%d_%d" % [cell.x, cell.y])
+				cleared = true
 			if full and detailed:
 				_detail_list().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
 			if full and with_signs:
@@ -321,7 +343,70 @@ func save_area(root: Dictionary, bounds: PackedFloat64Array, frame) -> Dictionar
 		return {"cells": written, "error": "Could not save the map to disk."}
 	if with_stops and _stop_cells().save(dir + "/" + STOP_FILE) != OK:
 		return {"cells": written, "error": "Could not save the map to disk."}
+	if cleared and _structure_cells().save(dir + "/" + STRUCTURE_FILE) != OK:
+		return {"cells": written, "error": "Could not save the map to disk."}
 	return {"cells": written, "error": ""}
+
+
+## Puts bridges and tunnels fetched whole (an Overpass response with their full geometry) into
+## the cells they cross, in place of the copies cut off at the edge of an earlier download.
+## "asked" are the cells the request covered: those with a saved file are marked as done.
+## Returns {"cells": the cells whose file changed, "error": ""}.
+func repair_structures(root: Dictionary, asked: Array, frame) -> Dictionary:
+	var changed: Array[Vector2i] = []
+	var elements = root.get("elements")
+	if not elements is Array:
+		return {"cells": changed, "error": "The map data has no 'elements' list."}
+	var wanted: Dictionary = {}  # Vector2i -> Array of elements
+	for element in elements:
+		var box := _box_of(element)
+		if box.is_empty():
+			continue
+		var low := Vector2i.ZERO
+		var high := Vector2i.ZERO
+		var first := true
+		for lat in [box[0], box[2]]:
+			for lon in [box[1], box[3]]:
+				var grid: PackedFloat64Array = frame.to_grid(lat, lon)
+				var corner := Grid.cell_of(grid[0], grid[1])
+				low = corner if first else low.min(corner)
+				high = corner if first else high.max(corner)
+				first = false
+		for x in range(low.x, high.x + 1):
+			for y in range(low.y, high.y + 1):
+				var cell := Vector2i(x, y)
+				var need := Grid.geo_bounds(cell, frame)
+				if box[2] >= need[0] and box[0] <= need[2] and box[3] >= need[1] \
+						and box[1] <= need[3] and _file_level(cell) != "none":
+					if not wanted.has(cell):
+						wanted[cell] = []
+					wanted[cell].append(element)
+	for cell in wanted:
+		var path := file_of(cell)
+		var old = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if not old is Dictionary or not old.get("elements") is Array:
+			continue
+		var by_key: Dictionary = {}
+		for element in old["elements"]:
+			by_key[_key_of(element)] = element
+		var differs := false
+		for element in wanted[cell]:
+			var key := _key_of(element)
+			if not by_key.has(key) or JSON.stringify(by_key[key].get("geometry")) \
+					!= JSON.stringify(element.get("geometry")):
+				differs = true
+			by_key[key] = element
+		if differs:
+			var text := JSON.stringify({"osm3s": old.get("osm3s", {}), "elements": by_key.values()})
+			if not _write(path, text):
+				return {"cells": changed, "error": "Could not save the map to disk."}
+			changed.append(cell)
+	for cell in asked:
+		if _file_level(cell) != "none":
+			_structure_cells().set_value("cells", "%d_%d" % [cell.x, cell.y], true)
+	if _structure_cells().save(dir + "/" + STRUCTURE_FILE) != OK:
+		return {"cells": changed, "error": "Could not save the map to disk."}
+	return {"cells": changed, "error": ""}
 
 
 ## Cells lacking roads or details in the square block around the car, or else in the first

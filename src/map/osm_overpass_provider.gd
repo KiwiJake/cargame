@@ -10,6 +10,9 @@ signal raw_received(body: PackedByteArray, bounds: PackedFloat64Array)
 
 ## If true, area downloads are reported with raw_received.
 var raw_areas := false
+## If true, the next requests fetch only bridges and tunnels, whole. The main query cuts every way
+## off at the edge of the area, which ends a long tunnel inside the hill.
+var structures_only := false
 
 var _http: HTTPRequest
 ## Bounds of the running area download; empty for the whole configured region.
@@ -42,6 +45,17 @@ func manual_query() -> String:
 func query_for(bounds: PackedFloat64Array) -> String:
 	var bbox := "%.6f,%.6f,%.6f,%.6f" % [bounds[0], bounds[1], bounds[2], bounds[3]]
 	var roads := "|".join(PackedStringArray(Parser.DRIVABLE))
+	if structures_only:
+		# No global bounding box here: it would cut the geometry off again. Each statement
+		# filters by the box instead, and the ways come back with all their points.
+		return "\n".join(PackedStringArray([
+			"[out:json][timeout:%d];" % mini(90, int(settings.get("timeout", 120)) - 10),
+			"(",
+			"  way[\"highway\"~\"^(%s)$\"][\"tunnel\"~\"^(yes|avalanche_protector)$\"](%s);" % [roads, bbox],
+			"  way[\"highway\"~\"^(%s)$\"][\"bridge\"][\"bridge\"!=\"no\"](%s);" % [roads, bbox],
+			");",
+			"out body geom qt;",
+		]))
 	var waterways := "|".join(PackedStringArray(Parser.WATERWAYS))
 	var places := "|".join(PackedStringArray(Parser.ShopRules.AMENITY.keys()))
 	var tourism := "|".join(PackedStringArray(Parser.ShopRules.TOURISM.keys()))

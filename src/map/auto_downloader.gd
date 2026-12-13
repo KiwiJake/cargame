@@ -16,6 +16,8 @@ signal saved(cells: Array)
 const SETTINGS_PATH := "user://settings.cfg"
 ## Squares along each side of one request.
 const BLOCK := 2
+## Squares along each side of a request for bridges and tunnels, which are few and small.
+const STRUCTURE_BLOCK := 4
 ## Squares this close to the car, or to a point ahead of it, are wanted.
 const REACH := 2200.0
 const LOOK_AHEAD := 1500.0
@@ -44,6 +46,8 @@ var frame
 var store
 var provider
 var _asked: Dictionary = {}  # Squares already fetched since the game started.
+var _asked_structures: Dictionary = {}  # Squares whose bridges and tunnels were fetched.
+var _structures := false  # True while the request in flight is for bridges and tunnels.
 var _requested: Array[Vector2i] = []
 var _reply: Dictionary = {}  # A response waiting to be saved.
 var _task := -1
@@ -123,7 +127,7 @@ static func lacks_map(cell_store, cell: Vector2i) -> bool:
 ## The next squares to ask for: the most useful missing one, with its missing
 ## neighbours. "x" and "y" are the car's grid position.
 static func next_cells(cell_store, x: float, y: float, forward: Vector2,
-		asked: Dictionary, block_size := BLOCK) -> Array[Vector2i]:
+		asked: Dictionary, block_size := BLOCK, structures := false) -> Array[Vector2i]:
 	var centre := Grid.cell_of(x, y)
 	var scores: Dictionary = {}  # Vector2i -> lower is more useful
 	var best := centre
@@ -134,7 +138,12 @@ static func next_cells(cell_store, x: float, y: float, forward: Vector2,
 			var near := Grid.distance_to(cell, x, y)
 			var ahead := Grid.distance_to(cell, x + forward.x * LOOK_AHEAD,
 				y + forward.y * LOOK_AHEAD)
-			if minf(near, ahead) > REACH or asked.has(cell) or not needs(cell_store, cell):
+			if minf(near, ahead) > REACH or asked.has(cell):
+				continue
+			if structures:
+				if not cell_store.has_data(cell) or cell_store.has_whole_structures(cell):
+					continue
+			elif not needs(cell_store, cell):
 				continue
 			var from_x: float = (cell.x + 0.5) * Grid.SIZE - x - forward.x * 600.0
 			var from_y: float = (cell.y + 0.5) * Grid.SIZE - y - forward.y * 600.0
@@ -184,9 +193,16 @@ func tick(streamer, x: float, y: float, forward: Vector2, may_request: bool) -> 
 	if provider.seconds_until_allowed() > 0:
 		return
 	var cells := next_cells(store, x, y, forward, _asked, _block)
+	_structures = false
+	if cells.is_empty():
+		# Nothing else is missing: now fetch the bridges and tunnels whole, because the
+		# downloads above cut a long one off at the edge of each request.
+		cells = next_cells(store, x, y, forward, _asked_structures, STRUCTURE_BLOCK, true)
+		_structures = true
 	if cells.is_empty():
 		return
 	_requested = cells
+	provider.structures_only = _structures
 	provider.download_area(Grid.geo_bounds_of(cells, frame))
 
 
@@ -201,7 +217,10 @@ func finish() -> void:
 		_on_failed(_result.get("error", "The save stopped unexpectedly."))
 		return
 	for cell in _requested:
-		_asked[cell] = true
+		if _structures:
+			_asked_structures[cell] = true
+		else:
+			_asked[cell] = true
 	_failures = 0
 	_block = mini(_block + 1, BLOCK)
 	problem = ""
@@ -214,6 +233,7 @@ func reset() -> void:
 	finish()
 	_reply = {}
 	_asked.clear()
+	_asked_structures.clear()
 	_release()
 
 
@@ -230,11 +250,15 @@ func _release() -> void:
 
 
 func _on_received(body: PackedByteArray, bounds: PackedFloat64Array) -> void:
-	_reply = {"body": body, "bounds": bounds}
+	_reply = {"body": body, "bounds": bounds, "structures": _structures}
 
 
 func _on_failed(message: String) -> void:
 	_failures += 1
+	# Bridges and tunnels are only a refinement: after two failures leave them for this session.
+	if _structures and _failures >= 2:
+		for cell in _requested:
+			_asked_structures[cell] = true
 	# A busy or slow server: ask for less next time, and try another server in turn.
 	_block = 1
 	if _endpoints.size() > 1 and provider != null:
@@ -261,19 +285,30 @@ func _start_save() -> void:
 	store.has_signals(Vector2i.ZERO)
 	store.has_stops(Vector2i.ZERO)
 	_task = WorkerThreadPool.add_task(
-		_save.bind(reply["body"], reply["bounds"], store.dir, _endpoint_index > 0),
+		_save.bind(reply["body"], reply["bounds"], store.dir, _endpoint_index > 0,
+			bool(reply["structures"]), _requested.duplicate()),
 		false, "Save downloaded map")
 
 
 ## Runs on a worker thread, with its own CellStore.
 func _save(body: PackedByteArray, bounds: PackedFloat64Array, folder: String,
-		from_fallback: bool) -> void:
+		from_fallback: bool, structures: bool, asked: Array) -> void:
 	var parsed: Dictionary = Parser.parse(body.get_string_from_utf8(), false)
 	if parsed["data"] == null:
-		_result = {"error": parsed["error"]}
+		var start := ""
+		if structures:
+			# What the server really sent, to tell a refused query from a busy server.
+			start = " (reply began: %s)" % body.get_string_from_utf8().substr(0, 200).replace("\n", " ")
+		_result = {"error": str(parsed["error"]) + start}
 		return
 	# A spare server with nothing at all here may not cover the area. Saving that would leave
 	# the squares empty for good, so the main server is asked instead.
+	if structures:
+		# Few areas have any tunnel or bridge, so an empty answer is a true one.
+		var fixer = CellStore.new(folder)
+		fixer.world_frame = frame
+		_result = fixer.repair_structures(parsed["root"], asked, frame)
+		return
 	if from_fallback and parsed["root"]["elements"].is_empty():
 		_result = {"error": "The spare map server had nothing for this area."}
 		return

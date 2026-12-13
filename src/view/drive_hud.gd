@@ -39,6 +39,11 @@ func show_state(car, road_name: String, notice := "", stats := "", _credit := ""
 	for line in [street.strip_edges(), notice, stats]:
 		if line != "":
 			lines.append(line)
+	# The slope under the car, so a road that is too steep can be reported in numbers.
+	var heading: Vector3 = -car.global_transform.basis.z
+	var run := Vector2(heading.x, heading.z).length()
+	if run > 0.01 and absf(heading.y) / run > 0.04:
+		lines.append("Slope %d%%" % roundi(absf(heading.y) / run * 100.0))
 	if own_dash and car.input_handbrake:
 		lines.append("HANDBRAKE")
 	lines.append("Esc: menu and controls")

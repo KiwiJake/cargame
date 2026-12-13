@@ -56,6 +56,7 @@ var _sea: Dictionary = {}  # Vector2i -> true if the node is under the sea
 var _road_buckets: Dictionary = {}  # Vector2i -> [[a, b, half width, way, segment], ...]
 var _lines: Array = []  # [{points, lengths (metres from the start), ring (index or -1), fix}, ...]
 var _rings: Array = []  # [{centre, radius, level}, ...] one per roundabout
+var _pins: Dictionary = {}  # Vector2i (tenths of a metre) -> height, see pin()
 var _channel_buckets: Dictionary = {}  # Vector2i -> [[a, b], ...]
 
 
@@ -70,6 +71,12 @@ func setup(sampler, geo_of: Callable) -> void:
 	for point in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0.5, 0.5)]:
 		if not is_nan(_raw(point * SIZE)):
 			flat = false
+
+
+## Roads that reach this point (a tunnel mouth) are brought to this height there, whatever the
+## ground is like. Call before add_roads.
+func pin(point: Vector2, height: float) -> void:
+	_pins[Vector2i(roundi(point.x * 10.0), roundi(point.y * 10.0))] = height
 
 
 func add_roads(ways: Array) -> void:
@@ -311,19 +318,32 @@ func _level(i: int, j: int) -> float:
 	var raw := _raw(point)
 	var result := 0.0 if is_nan(raw) else maxf(raw, 0.0)
 	var best := FLAT + BLEND
-	var nearest := Vector2.ZERO
-	var found: Array = []
+	# Every road within reach pulls the ground towards its own height, the closer the harder, so
+	# the ground between two roads on a hillside slopes smoothly from one to the other instead of
+	# dropping like a cliff at the halfway line (where a road crossing it would become a wall).
+	var near_roads: Dictionary = {}  # road number -> [gap, closest point, segment]
 	for road in _road_buckets.get(Vector2i(floori(point.x / BUCKET), floori(point.y / BUCKET)), []):
 		var closest := Geometry2D.get_closest_point_to_segment(point, road[0], road[1])
 		var gap: float = point.distance_to(closest) - road[2]
-		if gap < best:
-			best = gap
-			nearest = closest
-			found = road
-	if best < FLAT + BLEND:
-		var level := _smoothed(nearest, found)
-		if not is_nan(level):
-			result = lerpf(maxf(level, 0.0), result, smoothstep(FLAT, FLAT + BLEND, best))
+		if gap >= FLAT + BLEND:
+			continue
+		var number := int(road[3])
+		if not near_roads.has(number) or gap < float(near_roads[number][0]):
+			near_roads[number] = [gap, closest, road]
+	var total := 0.0
+	var weights := 0.0
+	for number in near_roads:
+		var entry: Array = near_roads[number]
+		var level := _smoothed(entry[1], entry[2])
+		if is_nan(level):
+			continue
+		var gap: float = entry[0]
+		var weight := 1.0 / pow(maxf(gap, 0.5), 2.0)
+		total += maxf(level, 0.0) * weight
+		weights += weight
+		best = minf(best, gap)
+	if weights > 0.0:
+		result = lerpf(total / weights, result, smoothstep(FLAT, FLAT + BLEND, best))
 	_nodes[key] = result
 	return result
 
@@ -350,7 +370,8 @@ func _join_roads(first: int) -> void:
 				known.append([number, lengths[i]])
 	for key in corners:
 		var meeting: Array = corners[key]
-		if meeting.size() < 2:
+		var pinned: float = float(_pins.get(key, NAN))
+		if meeting.size() < 2 and is_nan(pinned):
 			continue
 		var own: Array = []
 		var total := 0.0
@@ -368,6 +389,8 @@ func _join_roads(first: int) -> void:
 		if count == 0:
 			continue
 		var agreed := ring_level if not is_nan(ring_level) else total / count
+		if not is_nan(pinned):
+			agreed = pinned
 		for k in meeting.size():
 			if is_nan(own[k]):
 				continue

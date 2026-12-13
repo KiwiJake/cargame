@@ -105,7 +105,7 @@ func _ready() -> void:
 		for test in [_test_projection, _test_world_frame, _test_parser, _test_budget,
 				_test_secrets, _test_config_and_provider, _test_renderer, _test_main_scene,
 				_test_road_rules, _test_road_graph, _test_road_mesh, _test_vehicle_logic,
-				_test_cell_grid, _test_cell_store, _test_chunks,
+				_test_cell_grid, _test_cell_store, _test_whole_structures, _test_chunks,
 				_test_import, _test_buildings, _test_terrain, _test_detail, _test_structures,
 				_test_auto_download, _test_aerial_photos, _test_signs, _test_shops,
 				_test_street_life,
@@ -1609,6 +1609,53 @@ func _test_cell_grid() -> bool:
 	var east_grid: PackedFloat64Array = frame.to_grid(-43.5309, 172.6465)
 	_check(absf((east_grid[0] - origin[0]) - east.x) < 0.001
 		and absf((east_grid[1] - origin[1]) - east.z) < 0.001, "grid and world axes agree")
+	return true
+
+
+## A tunnel cut off at the edge of a download is replaced by the whole of it, once, and a normal
+## download of the square asks for that again.
+func _test_whole_structures() -> bool:
+	var grid = load("res://src/streaming/cell_grid.gd")
+	var frame = _frame_at_origin()
+	var store = load("res://src/streaming/cell_store.gd").new(TEMP + "/store_whole")
+	var home := Vector2i(1570, -5181)
+	var whole: PackedFloat64Array = grid.geo_bounds_of([home], frame)
+	var cut := _osm_way(frame, 700, "Tunnel Road", [1, 2], [Vector2(-50, 0), Vector2(50, 0)])
+	store.save_area({"elements": [cut]}, whole, frame)
+	_check(store.coverage(home) == "full" and not store.has_whole_structures(home),
+		"a saved square has not had its tunnels fetched whole yet")
+
+	var ids: Array = []
+	var points: Array = []
+	for x in range(-50, 3001, 100):
+		ids.append(x + 100)
+		points.append(Vector2(x, 0))
+	var long_way := _osm_way(frame, 700, "Tunnel Road", ids, points)
+	var first: Dictionary = store.repair_structures({"elements": [long_way]}, [home], frame)
+	var cells: Array = first["cells"]
+	_check(first["error"] == "" and cells.has(home) and store.has_whole_structures(home),
+		"the whole tunnel is put into the square and the square is marked")
+	var text := FileAccess.get_file_as_string(store.file_of(home))
+	var saved = JSON.parse_string(text)
+	var kept: int = 0
+	if saved is Dictionary:
+		for element in saved["elements"]:
+			if int(element["id"]) == 700:
+				kept = (element["geometry"] as Array).size()
+	_check(kept == points.size(), "the square holds all %d points of the tunnel, not the cut-off 2: %d"
+		% [points.size(), kept])
+	var again: Dictionary = store.repair_structures({"elements": [long_way]}, [home], frame)
+	var again_cells: Array = again["cells"]
+	_check(again_cells.is_empty(), "the same tunnel again changes nothing")
+
+	store.save_area({"elements": [cut], "nz_detail": 6}, whole, frame)
+	_check(not store.has_whole_structures(home),
+		"downloading the square again, which cuts the tunnel off, asks for the whole one again")
+
+	var fetch = load("res://src/map/auto_downloader.gd")
+	var origin: PackedFloat64Array = frame.origin_grid()
+	var wanted: Array = fetch.next_cells(store, origin[0], origin[1], Vector2.RIGHT, {}, 4, true)
+	_check(wanted.has(home), "the square is asked for again in a request for tunnels and bridges")
 	return true
 
 

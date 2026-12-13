@@ -85,6 +85,24 @@ static func is_tunnel(kind: String, tags: Dictionary) -> bool:
 	return kind != "service" and str(tags.get("tunnel", "no")) in ["yes", "avalanche_protector"]
 
 
+## The ends of the road tunnels as [point, height]: the raw ground height there, which is what a
+## tunnel's floor rests on (see _levels). Roads that meet a mouth are brought to the same height.
+static func tunnel_mouths(special: Array, local, terrain) -> Array:
+	var found: Array = []
+	for feature in special:
+		if not is_tunnel(feature["kind"], feature["tags"]):
+			continue
+		var coords: PackedFloat64Array = feature["coords"]
+		var ids: PackedInt64Array = feature["node_ids"]
+		if ids.size() < 2 or ids.size() * 2 != coords.size():
+			continue
+		for end: int in [0, ids.size() - 1]:
+			var world: Vector3 = local.to_world(coords[end * 2], coords[end * 2 + 1])
+			var at := Vector2(world.x, world.z)
+			found.append([at, terrain.natural(at)])
+	return found
+
+
 ## Splits roads into [ordinary, bridges and tunnels].
 static func split(roads: Array) -> Array:
 	var ordinary: Array = []
@@ -401,7 +419,7 @@ func _build_chain(chain: Dictionary, touching: Dictionary, terrain, bounds: Rect
 		for i in ids.size():
 			positions[ids[i]] = way["points"][i]
 			uses[ids[i]] = int(uses.get(ids[i], 0)) + (1 if i == 0 or i == ids.size() - 1 else 2)
-	var levels := _levels(positions, uses, touching, terrain)
+	var levels := _levels(positions, uses, touching, terrain, tunnel)
 	if levels.is_empty():
 		return
 
@@ -601,7 +619,7 @@ func _clear_beside(steps: Array, heights: Dictionary, fixed: Dictionary,
 ## Heights of a structure's points: fixed where its ends meet the ground, with
 ## even slopes between. Returns {} if no end is known.
 static func _levels(positions: Dictionary, uses: Dictionary, touching: Dictionary,
-		terrain) -> Dictionary:
+		terrain, tunnel := false) -> Dictionary:
 	var anchors: Dictionary = {}  # node id -> height
 	for id in positions:
 		if touching.has(id):
@@ -620,9 +638,14 @@ static func _levels(positions: Dictionary, uses: Dictionary, touching: Dictionar
 				believable = false
 		if believable:
 			anchors[id] = level
-	var levels: Dictionary = {}
 	if anchors.is_empty():
-		return levels
+		return {}
+	return _spread(positions, anchors)
+
+
+## Heights for all points: the anchors as given, the rest weighted by distance to them.
+static func _spread(positions: Dictionary, anchors: Dictionary) -> Dictionary:
+	var levels: Dictionary = {}
 	for id in positions:
 		if anchors.has(id):
 			levels[id] = anchors[id]

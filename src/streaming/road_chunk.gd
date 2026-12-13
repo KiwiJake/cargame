@@ -319,6 +319,23 @@ func in_tunnel(local: Vector3) -> bool:
 	return Structures.inside_tunnel(_tunnels, local, 1.0)
 
 
+## For diagnosis: how many tunnel pieces this cell has, how far the nearest is from a position
+## measured from the cell's corner, and the tunnel floor height there.
+func tunnel_note(local: Vector3) -> String:
+	if _tunnels.is_empty():
+		return "no tunnel pieces"
+	var best := INF
+	var floor_at := 0.0
+	for piece in _tunnels:
+		var a: Vector3 = piece["a"]
+		var d: float = Vector2(a.x - local.x, a.z - local.z).length()
+		if d < best:
+			best = d
+			floor_at = a.y
+	return "%d pieces, nearest %.0f m, floor %.0f m, car %.0f m" % [_tunnels.size(), best,
+		floor_at, local.y]
+
+
 func _add_structures(result: Dictionary) -> void:
 	if not result["deck"].is_empty():
 		triangle_count += _add_tile(result["deck"], result["deck_marks"])

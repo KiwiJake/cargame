@@ -415,7 +415,11 @@ func _bridge(p0: Vector2, p1: Vector2, n0: Vector2, n1: Vector2, h0: float, h1: 
 func _tunnel(p0: Vector2, p1: Vector2, t0: Vector2, t1: Vector2, n0: Vector2, n1: Vector2,
 		top0: float, top1: float, number: int, at_start: bool, at_end: bool) -> void:
 	var centre := Vector2(0.0, 1.5)
-	for i in range(_tunnel_section.size() - 1):
+	# Where the ground is still low beside a mouth, the shell would stand in the open: leave an
+	# open cutting there and close the tunnel where the hill rises over it.
+	var open_cutting: bool = not _terrain.flat \
+		and maxf(_terrain.height(p0) - top0, _terrain.height(p1) - top1) < 3.0
+	for i in range(_tunnel_section.size() - 1 if not open_cutting else 0):
 		var a := _tunnel_section[i]
 		var b := _tunnel_section[i + 1]
 		var edge := b - a
